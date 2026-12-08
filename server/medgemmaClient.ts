@@ -149,6 +149,12 @@ export async function getGpuTelemetry(forceRefresh = false): Promise<GpuTelemetr
 // Multi-Runtime Auto-Detection (LM Studio, Ollama, llama-server, custom)
 // ---------------------------------------------------------------------------
 
+const NON_CHAT_MODEL_RE = /(embed|rerank|bge-|e5-|nomic-embed)/i;
+
+function isChatCapableModel(modelId: string): boolean {
+  return !NON_CHAT_MODEL_RE.test(modelId);
+}
+
 function classifyModel(id: string, runtime: RuntimeKind, sizeBytes?: number): DetectedModel {
   const lower = id.toLowerCase();
   const isMedGemma = lower.includes('medgemma');
@@ -206,7 +212,7 @@ async function probeOpenAiModels(
       baseUrl: cleanBase,
       reachable: true,
       latencyMs,
-      models: rawList.map((id) => classifyModel(id, runtime)),
+      models: rawList.filter(isChatCapableModel).map((id) => classifyModel(id, runtime)),
     };
   } catch (err) {
     return {
@@ -244,7 +250,7 @@ async function probeOllama(baseUrl = 'http://127.0.0.1:11434'): Promise<RuntimeP
     }
     const json = (await resp.json()) as { models?: Array<{ name?: string; size?: number }> };
     const models = (json.models ?? [])
-      .filter((m): m is { name: string; size?: number } => typeof m.name === 'string' && m.name.length > 0)
+      .filter((m): m is { name: string; size?: number } => typeof m.name === 'string' && m.name.length > 0 && isChatCapableModel(m.name))
       .map((m) => classifyModel(m.name, 'ollama', m.size));
     return {
       runtime: 'ollama',
@@ -272,7 +278,9 @@ function selectBestRuntime(
   preferredRuntime?: RuntimeKind,
   preferredModel?: string,
 ): { engineMode: EngineMode; runtime: RuntimeProbeResult | null; model: DetectedModel | null } {
-  const reachableWithModels = runtimes.filter((r) => r.reachable && r.models.length > 0);
+  const reachableWithModels = runtimes
+    .map((r) => ({ ...r, models: r.models.filter((m) => isChatCapableModel(m.id)) }))
+    .filter((r) => r.reachable && r.models.length > 0);
   if (reachableWithModels.length === 0) {
     return { engineMode: 'offline-clinical-engine', runtime: null, model: null };
   }
