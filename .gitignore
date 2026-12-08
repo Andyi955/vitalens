@@ -6,3 +6,6 @@ data/user-uploads/
 .env
 .env.local
 coverage/
+demo/*.mp4
+demo/*.webm
+demo/*.mov
