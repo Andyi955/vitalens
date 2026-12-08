@@ -192,17 +192,31 @@ def safe_eval_expression(expression: str, variables: dict[str, float] | None = N
 # Input helpers
 # ---------------------------------------------------------------------------
 
-def req_num(inputs: dict[str, Any], key: str, min_val: float | None = None, max_val: float | None = None, default: float | None = None) -> float:
-    raw = inputs.get(key, default)
+def req_num(
+    inputs: dict[str, Any],
+    key: str,
+    min_val: float | None = None,
+    max_val: float | None = None,
+    default: float | None = None,
+    positive_only: bool = False,
+) -> float:
+    raw = inputs.get(key)
+    if raw is None:
+        raw = default
     if raw is None or isinstance(raw, bool):
         raise ValueError(f"Missing or invalid numeric parameter: {key}")
-    val = float(raw)
+    try:
+        val = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid numeric parameter {key}: must be a finite number.") from exc
     if not math.isfinite(val):
-        raise ValueError(f"Parameter {key} must be finite.")
+        raise ValueError(f"Invalid parameter {key}: must be a finite numeric value (NaN/Infinity rejected).")
+    if positive_only and val <= 0.0:
+        raise ValueError(f"Invalid parameter {key} ({val}): must be strictly positive (> 0).")
     if min_val is not None and val < min_val:
-        raise ValueError(f"Parameter {key} ({val}) is below minimum {min_val}.")
+        raise ValueError(f"Invalid parameter {key} ({val}): must be >= {min_val}.")
     if max_val is not None and val > max_val:
-        raise ValueError(f"Parameter {key} ({val}) exceeds maximum {max_val}.")
+        raise ValueError(f"Invalid parameter {key} ({val}): must be <= {max_val}.")
     return val
 
 
@@ -231,8 +245,8 @@ def req_sex(inputs: dict[str, Any], key: str = "sex", default: str = "female") -
 # ---------------------------------------------------------------------------
 
 def calc_ckd_epi_2021(inputs: dict[str, Any]) -> dict[str, Any]:
-    scr = req_num(inputs, "creatinine_mg_dl", 0.1, 30.0)
-    age = req_num(inputs, "age", 18.0, 120.0)
+    scr = req_num(inputs, "creatinine_mg_dl", 0.1, 30.0, positive_only=True)
+    age = req_num(inputs, "age", 18.0, 120.0, positive_only=True)
     sex = req_sex(inputs, "sex", "female")
 
     kappa = 0.7 if sex == "female" else 0.9
@@ -284,35 +298,52 @@ def calc_ckd_epi_2021(inputs: dict[str, Any]) -> dict[str, Any]:
 
 
 def calc_anion_gap(inputs: dict[str, Any]) -> dict[str, Any]:
-    na = req_num(inputs, "sodium", 100.0, 190.0)
-    cl = req_num(inputs, "chloride", 60.0, 150.0)
-    hco3 = req_num(inputs, "bicarbonate", 2.0, 55.0)
-    albumin = req_num(inputs, "albumin", 0.5, 6.5, default=4.0)
+    na = req_num(inputs, "sodium", 100.0, 190.0, positive_only=True)
+    cl = req_num(inputs, "chloride", 60.0, 150.0, positive_only=True)
+    hco3 = req_num(inputs, "bicarbonate", 2.0, 55.0, positive_only=True)
+    albumin = req_num(inputs, "albumin", 0.5, 6.5, default=4.0, positive_only=True)
 
     ag = round(na - (cl + hco3), 1)
     corrected_ag = round(ag + 2.5 * (4.0 - albumin), 1)
     winters_mid = round(1.5 * hco3 + 8.0, 1)
     winters_low = round(winters_mid - 2.0, 1)
     winters_high = round(winters_mid + 2.0, 1)
+    is_metabolic_acidosis = hco3 < 22.0
+
+    winters_note = (
+        f"Expected respiratory compensation (Winter's formula): PaCO₂ {winters_low}–{winters_high} mmHg."
+        if is_metabolic_acidosis
+        else f"Note: HCO₃ is {hco3:g} mEq/L (≥22) — Winter's formula ({winters_low}–{winters_high} mmHg) applies specifically to metabolic acidosis (HCO₃ <22 mEq/L)."
+    )
 
     if corrected_ag > 16.0 or hco3 < 18.0:
         sev = "alert"
         interp = (
-            f"Elevated albumin-corrected anion gap ({corrected_ag} mEq/L; normal 8-12). "
-            f"Evaluate high-anion-gap metabolic acidosis (GOLDMARK). Expected respiratory compensation PaCO₂ {winters_low}-{winters_high} mmHg."
+            f"Elevated albumin-corrected anion gap ({corrected_ag} mEq/L; normal 8–12). "
+            f"Evaluate high-anion-gap metabolic acidosis (GOLDMARK). {winters_note}"
         )
     elif corrected_ag > 12.0 or hco3 < 22.0:
         sev = "watch"
         interp = (
-            f"Mildly elevated anion gap ({corrected_ag} mEq/L) or low bicarbonate ({hco3} mEq/L). "
-            f"Winter's expected PaCO₂ is {winters_low}-{winters_high} mmHg if metabolic acidosis is present."
+            f"Mildly elevated albumin-corrected anion gap ({corrected_ag} mEq/L) or low bicarbonate ({hco3:g} mEq/L). "
+            f"{winters_note}"
         )
     else:
         sev = "normal"
         interp = (
             f"Normal serum anion gap ({ag} mEq/L; albumin-corrected {corrected_ag} mEq/L). "
-            f"Winter's expected PaCO₂ reference: {winters_low}-{winters_high} mmHg."
+            f"{winters_note}"
         )
+
+    winters_secondary = (
+        {"label": "Winter's Expected PaCO₂", "value": f"{winters_low}–{winters_high}", "unit": "mmHg"}
+        if is_metabolic_acidosis
+        else {
+            "label": "Winter's PaCO₂ (acidosis only)",
+            "value": f"N/A (HCO₃ ≥22; ref {winters_low}–{winters_high})",
+            "unit": "mmHg",
+        }
+    )
 
     return {
         "id": "anion_gap",
@@ -322,28 +353,28 @@ def calc_anion_gap(inputs: dict[str, Any]) -> dict[str, Any]:
         "formatted": f"AG {ag:.1f} mEq/L (Corr {corrected_ag:.1f})",
         "severity": sev,
         "interpretation": interp,
-        "formulaText": "AG = Na - (Cl + HCO₃); Corrected AG = AG + 2.5 × (4.0 - Albumin); Winter's PaCO₂ = 1.5 × HCO₃ + 8 ± 2",
+        "formulaText": "AG = Na - (Cl + HCO₃); Corrected AG = AG + 2.5 × (4.0 - Albumin); Winter's PaCO₂ = 1.5 × HCO₃ + 8 ± 2 (metabolic acidosis only)",
         "pythonCode": (
             f"ag = {na} - ({cl} + {hco3})  # -> {ag}\n"
             f"corr_ag = ag + 2.5 * (4.0 - {albumin})  # -> {corrected_ag}\n"
-            f"winters_paco2 = 1.5 * {hco3} + 8.0  # -> {winters_mid} ± 2 mmHg"
+            f"winters_paco2 = 1.5 * {hco3} + 8.0  # -> {winters_mid} ± 2 mmHg ({'applicable' if is_metabolic_acidosis else 'applies only if HCO3 < 22'})"
         ),
         "inputs": {"sodium": na, "chloride": cl, "bicarbonate": hco3, "albumin": albumin},
         "citationIds": [1, 4],
         "secondaryValues": {
             "correctedAg": {"label": "Albumin-Corrected AG", "value": corrected_ag, "unit": "mEq/L"},
-            "wintersPaco2": {"label": "Winter's Expected PaCO₂", "value": f"{winters_low}–{winters_high}", "unit": "mmHg"},
+            "wintersPaco2": winters_secondary,
         },
     }
 
 
 def calc_curb65(inputs: dict[str, Any]) -> dict[str, Any]:
     confusion = req_bool(inputs, "confusion", False)
-    bun = req_num(inputs, "bun_mg_dl", 1.0, 200.0)
-    rr = req_num(inputs, "respiratory_rate", 4.0, 80.0)
-    sbp = req_num(inputs, "systolic_bp", 40.0, 280.0)
-    dbp = req_num(inputs, "diastolic_bp", 20.0, 180.0)
-    age = req_num(inputs, "age", 18.0, 120.0)
+    bun = req_num(inputs, "bun_mg_dl", 1.0, 200.0, positive_only=True)
+    rr = req_num(inputs, "respiratory_rate", 4.0, 80.0, positive_only=True)
+    sbp = req_num(inputs, "systolic_bp", 40.0, 280.0, positive_only=True)
+    dbp = req_num(inputs, "diastolic_bp", 20.0, 180.0, positive_only=True)
+    age = req_num(inputs, "age", 18.0, 120.0, positive_only=True)
 
     c_pt = 1 if confusion else 0
     u_pt = 1 if bun > 19.0 else 0
@@ -352,7 +383,8 @@ def calc_curb65(inputs: dict[str, Any]) -> dict[str, Any]:
     a_pt = 1 if age >= 65.0 else 0
     score = c_pt + u_pt + r_pt + b_pt + a_pt
 
-    mortality_map = {0: "0.6%", 1: "2.7%", 2: "6.8%", 3: "14.0%", 4: "27.8%", 5: "27.8%+"}
+    # Lim et al. Thorax 2003 published 30-day mortality tiers (scores 4-5 combined = 27.8%)
+    mortality_map = {0: "0.6%", 1: "2.7%", 2: "6.8%", 3: "14.0%", 4: "27.8%", 5: "27.8%"}
     mort = mortality_map[score]
 
     if score == 0:
@@ -364,9 +396,12 @@ def calc_curb65(inputs: dict[str, Any]) -> dict[str, Any]:
     elif score == 2:
         sev = "alert"
         disposition = "Moderate risk (30-day mortality ~6.8%): short inpatient hospitalization or closely supervised outpatient care recommended."
+    elif score == 3:
+        sev = "alert"
+        disposition = "High risk (30-day mortality ~14.0%): urgent hospital admission; evaluate for ICU level of care."
     else:
         sev = "alert"
-        disposition = f"High risk (30-day mortality ~{mort}): urgent hospital admission; evaluate for ICU level of care (score >=3)."
+        disposition = "High risk (30-day mortality ~27.8% for scores 4–5): urgent hospital admission and strong consideration for ICU level of care."
 
     triggered = []
     if c_pt:
@@ -412,12 +447,13 @@ def calc_curb65(inputs: dict[str, Any]) -> dict[str, Any]:
 def calc_cha2ds2_vasc(inputs: dict[str, Any]) -> dict[str, Any]:
     chf = req_bool(inputs, "chf", False)
     htn = req_bool(inputs, "hypertension", False)
-    age = req_num(inputs, "age", 18.0, 120.0)
+    age = req_num(inputs, "age", 18.0, 120.0, positive_only=True)
     dm = req_bool(inputs, "diabetes", False)
     stroke = req_bool(inputs, "stroke_tia_te", False)
     vasc = req_bool(inputs, "vascular_disease", False)
     sex = req_sex(inputs, "sex", "female")
 
+    # Age >= 75 (+2) and Age 65-74 (+1) are strictly mutually exclusive (max total score = 9)
     age_pts = 2 if age >= 75.0 else (1 if age >= 65.0 else 0)
     sex_pts = 1 if sex == "female" else 0
     score = int(chf) + int(htn) + age_pts + int(dm) + (2 if stroke else 0) + int(vasc) + sex_pts
@@ -460,13 +496,14 @@ def calc_cha2ds2_vasc(inputs: dict[str, Any]) -> dict[str, Any]:
         "secondaryValues": {
             "annualStrokeRisk": {"label": "Annual Stroke Risk", "value": f"{stroke_risk:.1f}%"},
             "nonSexScore": {"label": "Non-Sex Risk Points", "value": non_sex_score},
+            "agePoints": {"label": "Age Points (mutually exclusive)", "value": age_pts},
         },
     }
 
 
 def calc_bmi_bsa(inputs: dict[str, Any]) -> dict[str, Any]:
-    weight_kg = req_num(inputs, "weight_kg", 15.0, 400.0)
-    height_cm = req_num(inputs, "height_cm", 80.0, 250.0)
+    weight_kg = req_num(inputs, "weight_kg", 15.0, 400.0, positive_only=True)
+    height_cm = req_num(inputs, "height_cm", 80.0, 250.0, positive_only=True)
 
     height_m = height_cm / 100.0
     bmi = round(weight_kg / (height_m ** 2), 1)
@@ -508,8 +545,8 @@ def calc_bmi_bsa(inputs: dict[str, Any]) -> dict[str, Any]:
 
 
 def calc_corrected_calcium(inputs: dict[str, Any]) -> dict[str, Any]:
-    ca = req_num(inputs, "calcium_mg_dl", 3.0, 20.0)
-    alb = req_num(inputs, "albumin_g_dl", 0.5, 6.5)
+    ca = req_num(inputs, "calcium_mg_dl", 3.0, 20.0, positive_only=True)
+    alb = req_num(inputs, "albumin_g_dl", 0.5, 6.5, positive_only=True)
 
     corrected = round(ca + 0.8 * (4.0 - alb), 2)
     if corrected < 8.0:
@@ -542,19 +579,21 @@ def calc_corrected_calcium(inputs: dict[str, Any]) -> dict[str, Any]:
 
 
 def calc_meld_na(inputs: dict[str, Any]) -> dict[str, Any]:
-    bili = req_num(inputs, "bilirubin_mg_dl", 0.1, 60.0)
-    inr = req_num(inputs, "inr", 0.5, 15.0)
-    cr = req_num(inputs, "creatinine_mg_dl", 0.1, 20.0)
-    na = req_num(inputs, "sodium_meq_l", 100.0, 175.0)
+    bili = req_num(inputs, "bilirubin_mg_dl", 0.1, 60.0, positive_only=True)
+    inr = req_num(inputs, "inr", 0.5, 15.0, positive_only=True)
+    cr = req_num(inputs, "creatinine_mg_dl", 0.1, 20.0, positive_only=True)
+    na = req_num(inputs, "sodium_meq_l", 100.0, 175.0, positive_only=True)
     dialysis = req_bool(inputs, "dialysis_twice_past_week", False)
 
+    # OPTN/UNOS 2016 MELD-Na bounds: floor Bili/INR/Cr at 1.0, cap Cr at 4.0 (or 4.0 if dialysis >=2x/wk)
     bili_c = max(bili, 1.0)
     inr_c = max(inr, 1.0)
     cr_c = 4.0 if (dialysis or cr > 4.0) else max(cr, 1.0)
     na_c = min(max(na, 125.0), 137.0)
 
     meld_i_raw = 3.78 * math.log(bili_c) + 11.2 * math.log(inr_c) + 9.57 * math.log(cr_c) + 6.43
-    meld_i = int(round(meld_i_raw))
+    # Round MELD(i) to nearest integer and bound to [6, 40] prior to Na adjustment
+    meld_i = max(6, min(40, int(round(meld_i_raw))))
     if meld_i > 11:
         meld_na_raw = meld_i + 1.32 * (137.0 - na_c) - (0.033 * meld_i * (137.0 - na_c))
         meld_na = int(round(meld_na_raw))
@@ -603,14 +642,19 @@ def calc_meld_na(inputs: dict[str, Any]) -> dict[str, Any]:
 
 
 def calc_lipid_ratios(inputs: dict[str, Any]) -> dict[str, Any]:
-    tc = req_num(inputs, "total_cholesterol", 50.0, 800.0)
-    hdl = req_num(inputs, "hdl", 10.0, 200.0)
-    tg = req_num(inputs, "triglycerides", 20.0, 2500.0)
+    tc = req_num(inputs, "total_cholesterol", 50.0, 800.0, positive_only=True)
+    hdl = req_num(inputs, "hdl", 10.0, 200.0, positive_only=True)
+    tg = req_num(inputs, "triglycerides", 20.0, 2500.0, positive_only=True)
+    if hdl >= tc:
+        raise ValueError(f"Invalid lipid parameters: HDL ({hdl}) must be less than Total Cholesterol ({tc}).")
+
     ldl_in = inputs.get("ldl")
-    if ldl_in is not None and not isinstance(ldl_in, bool):
-        ldl = round(float(ldl_in), 1)
+    if ldl_in is not None:
+        ldl_val: float | None = round(req_num(inputs, "ldl", 1.0, 600.0, positive_only=True), 1)
+    elif tg < 400.0:
+        ldl_val = round(tc - hdl - tg / 5.0, 1)
     else:
-        ldl = round(tc - hdl - tg / 5.0, 1) if tg < 400.0 else round(tc - hdl, 1)
+        ldl_val = None  # Friedewald equation is invalid when TG >= 400 mg/dL
 
     non_hdl = round(tc - hdl, 1)
     tc_hdl = round(tc / hdl, 2)
@@ -626,6 +670,10 @@ def calc_lipid_ratios(inputs: dict[str, Any]) -> dict[str, Any]:
         sev = "normal"
         summary = "Optimal Non-HDL cholesterol (<130 mg/dL) and favorable atherogenic lipid ratios."
 
+    out_inputs: dict[str, Any] = {"total_cholesterol": tc, "hdl": hdl, "triglycerides": tg}
+    if ldl_val is not None:
+        out_inputs["ldl"] = ldl_val
+
     return {
         "id": "lipid_ratios",
         "name": "Non-HDL Cholesterol & Atherogenic Lipid Ratios",
@@ -640,12 +688,16 @@ def calc_lipid_ratios(inputs: dict[str, Any]) -> dict[str, Any]:
             f"tc_hdl = round({tc} / {hdl}, 2)  # -> {tc_hdl}\n"
             f"tg_hdl = round({tg} / {hdl}, 2)  # -> {tg_hdl}"
         ),
-        "inputs": {"total_cholesterol": tc, "hdl": hdl, "triglycerides": tg, "ldl": ldl},
+        "inputs": out_inputs,
         "citationIds": [8, 7],
         "secondaryValues": {
             "tcHdlRatio": {"label": "TC / HDL Ratio", "value": tc_hdl},
             "tgHdlRatio": {"label": "TG / HDL Ratio (IR proxy)", "value": tg_hdl},
-            "ldl": {"label": "LDL Cholesterol", "value": ldl, "unit": "mg/dL"},
+            "ldl": (
+                {"label": "LDL Cholesterol", "value": ldl_val, "unit": "mg/dL"}
+                if ldl_val is not None
+                else {"label": "LDL Cholesterol", "value": "N/A (TG ≥400; Friedewald invalid)"}
+            ),
         },
     }
 
@@ -695,8 +747,8 @@ def calc_wells_dvt(inputs: dict[str, Any]) -> dict[str, Any]:
 
 
 def calc_homa_ir(inputs: dict[str, Any]) -> dict[str, Any]:
-    glucose = req_num(inputs, "fasting_glucose_mg_dl", 30.0, 900.0)
-    insulin = req_num(inputs, "fasting_insulin_uiu_ml", 0.5, 300.0)
+    glucose = req_num(inputs, "fasting_glucose_mg_dl", 30.0, 900.0, positive_only=True)
+    insulin = req_num(inputs, "fasting_insulin_uiu_ml", 0.5, 300.0, positive_only=True)
 
     homa = round((glucose * insulin) / 405.0, 2)
     if homa < 1.9:
@@ -738,11 +790,15 @@ CALCULATORS = {
 }
 
 
+def _reject_non_finite_json(token: str) -> Any:
+    raise ValueError(f"Invalid non-finite JSON token: {token!r}")
+
+
 def main() -> None:
     raw_in = sys.stdin.read()
     try:
-        req = json.loads(raw_in) if raw_in.strip() else {}
-    except json.JSONDecodeError as exc:
+        req = json.loads(raw_in, parse_constant=_reject_non_finite_json) if raw_in.strip() else {}
+    except (json.JSONDecodeError, ValueError) as exc:
         print(json.dumps({"ok": False, "error": f"Invalid JSON payload: {exc}"}))
         sys.exit(0)
 

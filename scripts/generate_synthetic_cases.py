@@ -21,14 +21,30 @@ OUT_DIR = ROOT / "public" / "cases"
 
 
 def load_font(candidates: list[str], size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    win_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
-    for name in candidates:
-        p = win_fonts / name
-        if p.exists():
-            try:
-                return ImageFont.truetype(str(p), size=size)
-            except OSError:
-                pass
+    font_dirs = [
+        Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts",
+        Path("/System/Library/Fonts"),
+        Path("/System/Library/Fonts/Supplemental"),
+        Path("/Library/Fonts"),
+        Path("/usr/share/fonts/truetype/dejavu"),
+        Path("/usr/share/fonts/truetype/liberation"),
+    ]
+    cross_platform_fallbacks = [
+        "DejaVuSans-Bold.ttf",
+        "DejaVuSans.ttf",
+        "DejaVuSansMono.ttf",
+        "LiberationSans-Regular.ttf",
+        "Helvetica.ttc",
+        "Menlo.ttc",
+    ]
+    for name in [*candidates, *cross_platform_fallbacks]:
+        for d in font_dirs:
+            p = d / name
+            if p.exists():
+                try:
+                    return ImageFont.truetype(str(p), size=size)
+                except OSError:
+                    pass
     return ImageFont.load_default()
 
 
@@ -523,7 +539,7 @@ def generate_lab_panel(out_path: Path) -> None:
     draw.rectangle([(44, 262), (w - 44, 302)], fill=red_bg, outline=(228, 154, 158), width=1)
     draw.text(
         (62, 273),
-        "ABNORMAL RESULT SUMMARY (7 FLAGS):  eGFR 41 L  |  Creatinine 1.48 H  |  K+ 5.3 H  |  CO2 21 L  |  Glucose 186 H  |  HbA1c 8.4% H  |  UACR 142 H",
+        "KEY ABNORMAL FLAGS:  eGFR 39.8 L  |  Cr 1.48 H  |  BUN 28 H  |  K+ 5.3 H  |  CO2 21 L  |  Glu 186 H  |  A1c 8.4% H  |  UACR 142 H",
         fill=(145, 20, 28),
         font=f_small,
     )
@@ -575,7 +591,7 @@ def generate_lab_panel(out_path: Path) -> None:
         ("Glucose, Fasting", "186", "H", "70 - 99", "mg/dL"),
         ("Blood Urea Nitrogen (BUN)", "28", "H", "7 - 20", "mg/dL"),
         ("Creatinine, Serum", "1.48", "H", "0.55 - 1.02", "mg/dL"),
-        ("eGFR (CKD-EPI 2021 Race-Free)", "41", "L", ">= 60", "mL/min/1.73m2"),
+        ("eGFR (CKD-EPI 2021 Race-Free)", "39.8", "L", ">= 60", "mL/min/1.73m2"),
         ("Sodium (Na+)", "138", "", "136 - 145", "mEq/L"),
         ("Potassium (K+)", "5.3", "H", "3.5 - 5.1", "mEq/L"),
         ("Chloride (Cl-)", "103", "", "98 - 107", "mEq/L"),
@@ -604,7 +620,7 @@ def generate_lab_panel(out_path: Path) -> None:
     draw.rectangle([(44, y_foot), (w - 44, y_foot + 104)], fill=amber_bg, outline=(224, 188, 128), width=1)
     draw.text((62, y_foot + 10), "LABORATORY INTERPRETIVE NOTES & SPECIMEN INTEGRITY:", fill=(122, 74, 14), font=f_hdr)
     notes = [
-        "1. eGFR calculated via 2021 CKD-EPI Creatinine (race-free) equation. Value 41 mL/min/1.73m2 corresponds to KDIGO Stage G3b.",
+        "1. eGFR calculated via 2021 CKD-EPI Creatinine (race-free) equation (Scr 1.48, 62F). Value 39.8 mL/min/1.73m2 = KDIGO Stage G3b.",
         "2. Serum Potassium 5.3 mEq/L confirmed on non-hemolyzed specimen (Hemolysis Index = 0). Correlate with RAAS inhibitor & NSAID exposure.",
         "3. UACR 142 mg/g indicates KDIGO Category A2 (moderately increased albuminuria: 30-300 mg/g). Confirm with repeat morning specimen.",
     ]

@@ -36,6 +36,51 @@ const GPU_CACHE_TTL_MS = 5000;
 const PROBE_TIMEOUT_MS = 700;
 const LIVE_LLM_TIMEOUT_MS = 45000;
 
+const ALLOWED_LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+
+/**
+ * Strictly validates that any user-supplied runtime URL uses http(s) and resolves
+ * exclusively to the local loopback interface (127.0.0.1, localhost, or [::1]).
+ * Prevents SSRF and guarantees zero cloud data exfiltration.
+ */
+export function validateLocalRuntimeUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    throw new Error('Invalid customUrl: URL must be a non-empty local loopback address.');
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(
+      'Invalid customUrl: must be a valid local loopback URL (e.g., http://127.0.0.1:8080).',
+    );
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(
+      `Invalid customUrl scheme "${parsed.protocol}": VitaLens blocks non-HTTP(S) schemes to protect local privacy.`,
+    );
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new Error(
+      'Invalid customUrl: embedded credentials are forbidden for local runtime endpoints.',
+    );
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_LOCAL_HOSTS.has(host)) {
+    throw new Error(
+      `Invalid customUrl host "${parsed.hostname}": VitaLens enforces 100% local-only privacy and blocks non-loopback destinations (allowed: 127.0.0.1, localhost, [::1]).`,
+    );
+  }
+
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  return `${parsed.origin}${cleanPath}`;
+}
+
 let gpuCache: { data: GpuTelemetry; expiresAt: number } | null = null;
 
 export const SETUP_COMMANDS: SetupCommandHint[] = [
@@ -331,8 +376,9 @@ export async function getSystemStatus(port = 3847, customRuntimeUrl?: string): P
     probeOpenAiModels('llamacpp', 'llama-server (llama.cpp)', 'http://127.0.0.1:8080'),
   ];
 
-  if (customRuntimeUrl && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(customRuntimeUrl.trim())) {
-    probeTasks.push(probeOpenAiModels('custom', 'Custom Local Runtime', customRuntimeUrl.trim()));
+  if (customRuntimeUrl !== undefined && customRuntimeUrl.trim().length > 0) {
+    const safeUrl = validateLocalRuntimeUrl(customRuntimeUrl);
+    probeTasks.push(probeOpenAiModels('custom', 'Custom Local Runtime', safeUrl));
   }
 
   const [gpu, pyProbe, ...runtimes] = await Promise.all([
@@ -521,8 +567,13 @@ function resolveImageBase64(req: AnalyzeRequest, bundle: PatientCaseBundle): {
 
   let diskPath: string | null = null;
   if (targetUrl.startsWith('/cases/')) {
-    const candidate = path.resolve(PUBLIC_DIR, targetUrl.replace(/^\/+/, ''));
-    if (candidate.startsWith(PUBLIC_DIR) && fs.existsSync(candidate)) {
+    const normalizedPublic = path.resolve(PUBLIC_DIR);
+    const candidate = path.resolve(normalizedPublic, targetUrl.replace(/^\/+/, ''));
+    if (
+      candidate.startsWith(normalizedPublic + path.sep) &&
+      fs.existsSync(candidate) &&
+      fs.statSync(candidate).isFile()
+    ) {
       diskPath = candidate;
     }
   } else if (targetUrl.startsWith('/api/uploads/')) {
@@ -744,10 +795,10 @@ function buildStructuredClinicalSynthesis(
 
     keyFindings.push(
       {
-        title: `3-Year Kidney Filtration Decline (eGFR 68 → ${latestLabs.egfr?.value ?? 41})`,
+        title: `3-Year Kidney Filtration Decline (eGFR 69.9 → ${latestLabs.egfr?.value ?? 39.8})`,
         detail: isPatientMode
-          ? `Your kidney filtration rate (eGFR) has steadily dropped over 3 years from 68 down to ${latestLabs.egfr?.value ?? 41} (verified by Python CKD-EPI 2021: ${egfrCalc?.formatted ?? 'Stage G3b'}) while urine albumin (UACR ${latestLabs.uacr?.value ?? 142} mg/g) increased, showing diabetic kidney stress [1].`
-          : `Longitudinal eGFR trajectory declined -27 mL/min/1.73m² (68→41; Python CKD-EPI 2021 verified: ${egfrCalc?.formatted ?? '39.8 mL/min/1.73m²'}), paired with Cr 1.48 mg/dL, UACR 142 mg/g (KDIGO G3bA2), non-hemolyzed K⁺ 5.3 mEq/L, and CO₂ 21 mEq/L [1][10].`,
+          ? `Your kidney filtration rate (eGFR) has steadily dropped over 3 years from 69.9 down to ${latestLabs.egfr?.value ?? 39.8} (verified by Python CKD-EPI 2021: ${egfrCalc?.formatted ?? '39.8 mL/min/1.73m² (G3b)'}) while urine albumin (UACR ${latestLabs.uacr?.value ?? 142} mg/g) increased, showing diabetic kidney stress [1].`
+          : `Longitudinal eGFR trajectory declined -30.1 mL/min/1.73m² (69.9→39.8; Python CKD-EPI 2021 verified: ${egfrCalc?.formatted ?? '39.8 mL/min/1.73m² (G3b)'}), paired with Cr 1.48 mg/dL, UACR 142 mg/g (KDIGO G3bA2), non-hemolyzed K⁺ 5.3 mEq/L, and CO₂ 21 mEq/L [1][10].`,
         severity: 'alert',
         citationIds: [1, 10],
         organ: 'kidneys',
@@ -767,7 +818,7 @@ function buildStructuredClinicalSynthesis(
       {
         condition: 'Acute-on-Chronic Hemodynamic Kidney Injury ("Triple-Whammy" NSAID + ACE-I)',
         likelihood: 'high',
-        supportingEvidence: `OTC Ibuprofen 600mg TID started Dec 2025 coincides with steepening Cr rise (1.38→1.48), eGFR drop to 41, and new K⁺ 5.3 on Lisinopril 20mg [3].`,
+        supportingEvidence: `OTC Ibuprofen 600mg TID started Dec 2025 coincides with steepening Cr rise (1.38→1.48), eGFR drop to 39.8, and new K⁺ 5.3 on Lisinopril 20mg [3].`,
         nextDiagnosticStep: 'Hold OTC ibuprofen immediately; repeat BMP (Cr, eGFR, K⁺, CO₂) in 3–7 days to quantify reversible hemodynamic recovery.',
         citationIds: [3, 1],
       },
@@ -781,7 +832,7 @@ function buildStructuredClinicalSynthesis(
       {
         condition: 'Early CKD-Associated Non-Anion-Gap / Mixed Metabolic Acidosis',
         likelihood: 'moderate',
-        supportingEvidence: `Serum CO₂ fell steadily 25→21 mEq/L; Python Anion Gap ${agCalc?.formatted ?? '14 mEq/L'} [1].`,
+        supportingEvidence: `Serum CO₂ fell steadily 25→21 mEq/L; Python Anion Gap ${agCalc?.formatted ?? '14.0 mEq/L'} [1].`,
         nextDiagnosticStep: 'Monitor serial bicarbonate after NSAID cessation; rule out metformin accumulation if acidosis worsens.',
         citationIds: [1, 2],
       },
@@ -790,7 +841,7 @@ function buildStructuredClinicalSynthesis(
     doctorQuestions.push(
       'Should I stop taking over-the-counter ibuprofen right away because I also take Lisinopril and my potassium is 5.3?',
       'What kidney-safe options can I use for my knee osteoarthritis pain instead of ibuprofen?',
-      'Since my eGFR is 41 (below 45), do we need to lower my Metformin dose from 2,000 mg/day to 1,000 mg/day or less?',
+      'Since my eGFR is 39.8 (below 45), do we need to lower my Metformin dose from 2,000 mg/day to 1,000 mg/day or less?',
       'Would adding a kidney-protective diabetes medication like an SGLT2 inhibitor help protect my kidneys and lower my HbA1c of 8.4%?',
       'When should I repeat my Basic Metabolic Panel (potassium, creatinine, eGFR) after changing medications?',
     );
@@ -806,7 +857,7 @@ function buildStructuredClinicalSynthesis(
         `### What Your Latest Results Mean (Plain-English Summary)`,
         `Your recent lab report shows **two important, connected things** that you and Dr. Alvarez can address right away:`,
         ``,
-        `1. **Immediate Medication Safety Flag (Ibuprofen + Lisinopril + Kidneys) [3]:** Taking over-the-counter **Ibuprofen 600 mg three times a day** for knee pain while on **Lisinopril** squeezes the blood flow inside your kidneys. That likely explains why your kidney filtration number (**eGFR**) dropped to **${latestLabs.egfr?.value ?? 41}** (verified in Python: **${egfrCalc?.formatted ?? 'Stage G3b'}**) and your **potassium** rose to **${latestLabs.potassium?.value ?? 5.3} mEq/L** [1][3][10].`,
+        `1. **Immediate Medication Safety Flag (Ibuprofen + Lisinopril + Kidneys) [3]:** Taking over-the-counter **Ibuprofen 600 mg three times a day** for knee pain while on **Lisinopril** squeezes the blood flow inside your kidneys. That likely explains why your kidney filtration number (**eGFR**) dropped to **${latestLabs.egfr?.value ?? 39.8}** (verified in Python: **${egfrCalc?.formatted ?? '39.8 mL/min/1.73m² (G3b)'}**) and your **potassium** rose to **${latestLabs.potassium?.value ?? 5.3} mEq/L** [1][3][10].`,
         `2. **Metformin Dose & Blood Sugar Check [2]:** Because your eGFR is below 45, medical guidelines recommend reviewing your **Metformin** dose (often capping it at **1,000 mg/day** instead of 2,000 mg/day) while discussing newer kidney-protective diabetes medicines to bring your **HbA1c (8.4%)** and **urine protein (UACR 142)** back down [1][2].`,
         ``,
         `> **Good news:** Part of this recent kidney dip is often **reversible** once over-the-counter NSAIDs like ibuprofen are stopped under your doctor's guidance [3].`,
@@ -814,7 +865,7 @@ function buildStructuredClinicalSynthesis(
     } else {
       mdLines.push(
         `### Structured Clinical Assessment — Elena Vance (62F)`,
-        `**Primary Synthesis:** Longitudinal 3-year progression of diabetic nephropathy (**KDIGO Stage G3bA2**: eGFR 68→41 mL/min/1.73m², Cr 0.94→1.48 mg/dL, UACR 22→142 mg/g) compounded by acute **Triple-Whammy hemodynamic stress** from OTC **Ibuprofen 600 mg TID** co-administered with **Lisinopril 20 mg daily**, driving non-hemolyzed hyperkalemia (**K⁺ 5.3 mEq/L**) and mild acidosis (**CO₂ 21 mEq/L**) [1][3][10].`,
+        `**Primary Synthesis:** Longitudinal 3-year progression of diabetic nephropathy (**KDIGO Stage G3bA2**: eGFR 69.9→39.8 mL/min/1.73m², Cr 0.94→1.48 mg/dL, UACR 22→142 mg/g) compounded by acute **Triple-Whammy hemodynamic stress** from OTC **Ibuprofen 600 mg TID** co-administered with **Lisinopril 20 mg daily**, driving non-hemolyzed hyperkalemia (**K⁺ 5.3 mEq/L**) and mild acidosis (**CO₂ 21 mEq/L**) [1][3][10].`,
         ``,
         `#### Verified Python Clinical Math`,
         ...calcResults.map((c) => `- **${c.name}:** \`${c.formatted}\` — ${c.interpretation} ${c.citationIds.map((id) => `[${id}]`).join('')}`),
@@ -1192,14 +1243,20 @@ export async function analyzeClinicalCase(req: AnalyzeRequest): Promise<AnalyzeR
   let summaryMarkdown = synthesis.summaryMarkdown;
   let tokensPerSec: number | undefined;
 
+  // Validate customRuntimeUrl up front (even if forceOfflineEngine is true) so SSRF attempts always fail fast with HTTP 400
+  const validatedCustomUrl =
+    req.customRuntimeUrl !== undefined && req.customRuntimeUrl.trim().length > 0
+      ? validateLocalRuntimeUrl(req.customRuntimeUrl)
+      : undefined;
+
   if (!req.forceOfflineEngine) {
     const probes: Promise<RuntimeProbeResult>[] = [
       probeOpenAiModels('lmstudio', 'LM Studio', 'http://127.0.0.1:1234'),
       probeOllama('http://127.0.0.1:11434'),
       probeOpenAiModels('llamacpp', 'llama-server', 'http://127.0.0.1:8080'),
     ];
-    if (req.customRuntimeUrl && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(req.customRuntimeUrl.trim())) {
-      probes.push(probeOpenAiModels('custom', 'Custom Local Runtime', req.customRuntimeUrl.trim()));
+    if (validatedCustomUrl) {
+      probes.push(probeOpenAiModels('custom', 'Custom Local Runtime', validatedCustomUrl));
     }
     const runtimes = await Promise.all(probes);
     const selected = selectBestRuntime(runtimes, req.preferredRuntime, req.preferredModel);

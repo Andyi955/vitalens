@@ -296,7 +296,7 @@ export interface ClinicalGuidelineChunk {
   id: number;
   shortTitle: string;
   source: string;
-  year: number;
+  year: number | string;
   category:
     | 'renal'
     | 'diabetes'
@@ -318,7 +318,7 @@ export interface CitationRef {
   id: number;
   shortTitle: string;
   source: string;
-  year: number;
+  year: number | string;
   excerpt: string;
 }
 

@@ -13,10 +13,16 @@ import {
   getPatientBundle,
   listPatientSummaries,
   resolveUploadedFilePath,
+  SAFE_UPLOAD_FILENAME_RE,
   uploadLocalCase,
 } from './fhirStore.js';
 import { CLINICAL_GUIDELINES, searchClinicalGuidelines } from './guidelines.js';
-import { analyzeClinicalCase, generatePrepBrief, getSystemStatus } from './medgemmaClient.js';
+import {
+  analyzeClinicalCase,
+  generatePrepBrief,
+  getSystemStatus,
+  validateLocalRuntimeUrl,
+} from './medgemmaClient.js';
 import {
   CALCULATOR_DEFINITIONS,
   evalSafeClinicalExpression,
@@ -29,7 +35,16 @@ const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 
 const DEFAULT_PORT = Number(process.env.VITALENS_PORT || process.env.PORT || 3847);
-const MAX_JSON_BODY_BYTES = 25 * 1024 * 1024; // 25 MB for local base64 medical imagery
+const MAX_JSON_BODY_BYTES = 15 * 1024 * 1024; // 15 MB cap for local base64 medical imagery
+
+class HttpRequestError extends Error {
+  statusCode: number;
+
+  constructor(statusCode: number, message: string) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
 
 const STATIC_MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -48,7 +63,30 @@ const STATIC_MIME_TYPES: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
+function hasRawPathTraversal(rawUrlPath: string): boolean {
+  const pathOnly = rawUrlPath.split('?')[0].split('#')[0];
+  if (pathOnly.includes('\0') || pathOnly.includes('\\') || /%00|%5c/i.test(pathOnly)) {
+    return true;
+  }
+  if (/(^|\/)\.\.(\/|$)/.test(pathOnly) || /%2e%2e/i.test(pathOnly)) {
+    return true;
+  }
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathOnly);
+  } catch {
+    return true;
+  }
+  if (decoded.includes('\0') || decoded.includes('\\') || /(^|\/)\.\.(\/|$)/.test(decoded)) {
+    return true;
+  }
+  return false;
+}
+
 function resolveSafeStaticFile(baseDir: string, reqPath: string): string | null {
+  if (hasRawPathTraversal(reqPath)) {
+    return null;
+  }
   let decoded: string;
   try {
     decoded = decodeURIComponent(reqPath);
@@ -56,9 +94,10 @@ function resolveSafeStaticFile(baseDir: string, reqPath: string): string | null 
     return null;
   }
   const rel = decoded.replace(/^\/+/, '');
-  const resolved = path.resolve(baseDir, rel);
+  if (!rel) return null;
   const normalizedBase = path.resolve(baseDir);
-  if (resolved !== normalizedBase && !resolved.startsWith(normalizedBase + path.sep)) {
+  const resolved = path.resolve(normalizedBase, rel);
+  if (!resolved.startsWith(normalizedBase + path.sep)) {
     return null;
   }
   if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
@@ -81,6 +120,8 @@ function tryServeStaticAsset(res: ServerResponse, pathname: string): boolean {
       'Content-Type': mime,
       'Content-Length': data.length,
       'Cache-Control': cacheControl,
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
     });
     res.end(data);
     return true;
@@ -95,37 +136,41 @@ function tryServeStaticAsset(res: ServerResponse, pathname: string): boolean {
       'Content-Type': mime,
       'Content-Length': data.length,
       'Cache-Control': 'public, max-age=3600',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
     });
     res.end(data);
     return true;
   }
 
-  // SPA fallback to dist/index.html for client-side routes (skip paths with file extensions)
-  if (!path.extname(pathname)) {
-    const indexHtml = resolveSafeStaticFile(DIST_DIR, '/index.html');
-    if (indexHtml) {
-      const data = fs.readFileSync(indexHtml);
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Content-Length': data.length,
-        'Cache-Control': 'no-cache',
-      });
-      res.end(data);
-      return true;
-    }
-  }
-
   return false;
 }
 
-function setCorsHeaders(res: ServerResponse): void {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
+function isLoopbackOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1';
+  } catch {
+    return false;
+  }
 }
 
-function sendJson(res: ServerResponse, statusCode: number, data: unknown): void {
-  setCorsHeaders(res);
+function setSecurityAndCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && isLoopbackOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+}
+
+function sendJson(req: IncomingMessage, res: ServerResponse, statusCode: number, data: unknown): void {
+  setSecurityAndCorsHeaders(req, res);
   res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(data));
 }
@@ -134,18 +179,22 @@ function readJsonBody<T>(req: IncomingMessage): Promise<T> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
+    let tooLarge = false;
 
     req.on('data', (chunk: Buffer) => {
+      if (tooLarge) return;
       total += chunk.length;
       if (total > MAX_JSON_BODY_BYTES) {
-        reject(new Error('Request payload exceeds 25 MB limit.'));
-        req.destroy();
+        tooLarge = true;
+        chunks.length = 0;
+        reject(new HttpRequestError(413, 'Request payload exceeds 15 MB limit.'));
         return;
       }
       chunks.push(chunk);
     });
 
     req.on('end', () => {
+      if (tooLarge) return;
       const raw = Buffer.concat(chunks).toString('utf-8').trim();
       if (!raw) {
         resolve({} as T);
@@ -154,17 +203,19 @@ function readJsonBody<T>(req: IncomingMessage): Promise<T> {
       try {
         resolve(JSON.parse(raw) as T);
       } catch (err) {
-        reject(new Error(`Invalid JSON body: ${(err as Error).message}`));
+        reject(new HttpRequestError(400, `Invalid JSON body: ${(err as Error).message}`));
       }
     });
 
-    req.on('error', (err) => reject(err));
+    req.on('error', (err) => {
+      if (!tooLarge) reject(err);
+    });
   });
 }
 
 export function createVitaLensServer(port = DEFAULT_PORT): http.Server {
   return http.createServer(async (req, res) => {
-    setCorsHeaders(res);
+    setSecurityAndCorsHeaders(req, res);
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
@@ -172,28 +223,37 @@ export function createVitaLensServer(port = DEFAULT_PORT): http.Server {
       return;
     }
 
-    const urlObj = new URL(req.url || '/', `http://${req.headers.host || `127.0.0.1:${port}`}`);
+    const rawUrl = req.url || '/';
+    if (hasRawPathTraversal(rawUrl)) {
+      sendJson(req, res, 400, { error: 'Invalid path: path traversal is forbidden.' });
+      return;
+    }
+
+    const urlObj = new URL(rawUrl, `http://${req.headers.host || `127.0.0.1:${port}`}`);
     const pathname = urlObj.pathname.replace(/\/+$/, '') || '/';
     const method = (req.method || 'GET').toUpperCase();
 
     try {
       // GET /api/health
       if (method === 'GET' && pathname === '/api/health') {
-        sendJson(res, 200, { ok: true, service: 'vitalens-backend', privacyMode: 'local-only', timestamp: new Date().toISOString() });
+        sendJson(req, res, 200, { ok: true, service: 'vitalens-backend', privacyMode: 'local-only', timestamp: new Date().toISOString() });
         return;
       }
 
       // GET /api/status
       if (method === 'GET' && pathname === '/api/status') {
-        const customUrl = urlObj.searchParams.get('customUrl') || undefined;
+        const rawCustomUrl = urlObj.searchParams.get('customUrl');
+        const customUrl = rawCustomUrl !== null && rawCustomUrl.trim() !== ''
+          ? validateLocalRuntimeUrl(rawCustomUrl)
+          : undefined;
         const status = await getSystemStatus(port, customUrl);
-        sendJson(res, 200, status);
+        sendJson(req, res, 200, status);
         return;
       }
 
       // GET /api/patients
       if (method === 'GET' && pathname === '/api/patients') {
-        sendJson(res, 200, { patients: listPatientSummaries() });
+        sendJson(req, res, 200, { patients: listPatientSummaries() });
         return;
       }
 
@@ -201,16 +261,33 @@ export function createVitaLensServer(port = DEFAULT_PORT): http.Server {
       if (method === 'POST' && (pathname === '/api/upload' || pathname === '/api/patients/upload')) {
         const body = await readJsonBody<UploadCaseRequest>(req);
         const result = uploadLocalCase(body);
-        sendJson(res, 201, result);
+        sendJson(req, res, 201, result);
         return;
       }
 
       // GET /api/uploads/:filename (strictly private local uploaded image serving)
-      const uploadMatch = /^\/api\/uploads\/([^/]+)$/.exec(pathname);
-      if (method === 'GET' && uploadMatch) {
-        const filePath = resolveUploadedFilePath(decodeURIComponent(uploadMatch[1]));
+      if (method === 'GET' && pathname.startsWith('/api/uploads/')) {
+        const rawSegment = pathname.slice('/api/uploads/'.length);
+        let decodedName: string;
+        try {
+          decodedName = decodeURIComponent(rawSegment);
+        } catch {
+          sendJson(req, res, 400, { error: 'Invalid upload filename encoding.' });
+          return;
+        }
+        if (
+          !decodedName ||
+          decodedName.includes('/') ||
+          decodedName.includes('\\') ||
+          decodedName.includes('..') ||
+          !SAFE_UPLOAD_FILENAME_RE.test(decodedName)
+        ) {
+          sendJson(req, res, 400, { error: 'Invalid upload filename: only safe local filenames are allowed.' });
+          return;
+        }
+        const filePath = resolveUploadedFilePath(decodedName);
         if (!filePath) {
-          sendJson(res, 404, { error: 'Uploaded file not found' });
+          sendJson(req, res, 404, { error: 'Uploaded file not found' });
           return;
         }
         const ext = path.extname(filePath).toLowerCase();
@@ -220,6 +297,7 @@ export function createVitaLensServer(port = DEFAULT_PORT): http.Server {
           'Content-Type': mime,
           'Content-Length': data.length,
           'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff',
         });
         res.end(data);
         return;
@@ -230,7 +308,7 @@ export function createVitaLensServer(port = DEFAULT_PORT): http.Server {
       if (method === 'GET' && prepMatch) {
         const pid = decodeURIComponent(prepMatch[1]);
         const brief = await generatePrepBrief(pid);
-        sendJson(res, 200, brief);
+        sendJson(req, res, 200, brief);
         return;
       }
 
@@ -240,7 +318,7 @@ export function createVitaLensServer(port = DEFAULT_PORT): http.Server {
         const pid = decodeURIComponent(obsMatch[1]);
         const body = await readJsonBody<AddObservationRequest>(req);
         const result = addPatientObservation(pid, body);
-        sendJson(res, 201, result);
+        sendJson(req, res, 201, result);
         return;
       }
 
@@ -250,16 +328,16 @@ export function createVitaLensServer(port = DEFAULT_PORT): http.Server {
         const pid = decodeURIComponent(patientMatch[1]);
         const bundle = getPatientBundle(pid);
         if (!bundle) {
-          sendJson(res, 404, { error: `Patient not found: ${pid}` });
+          sendJson(req, res, 404, { error: `Patient not found: ${pid}` });
           return;
         }
-        sendJson(res, 200, bundle);
+        sendJson(req, res, 200, bundle);
         return;
       }
 
       // GET /api/calculators
       if (method === 'GET' && pathname === '/api/calculators') {
-        sendJson(res, 200, { calculators: CALCULATOR_DEFINITIONS });
+        sendJson(req, res, 200, { calculators: CALCULATOR_DEFINITIONS });
         return;
       }
 
@@ -268,15 +346,15 @@ export function createVitaLensServer(port = DEFAULT_PORT): http.Server {
         const body = await readJsonBody<CalculatorRunRequest>(req);
         if (body.expression) {
           const exprRes = await evalSafeClinicalExpression(body.expression, body.variables || {});
-          sendJson(res, exprRes.ok ? 200 : 400, exprRes);
+          sendJson(req, res, exprRes.ok ? 200 : 400, exprRes);
           return;
         }
         if (!body.calculatorId) {
-          sendJson(res, 400, { error: 'Provide either calculatorId + inputs or expression.' });
+          sendJson(req, res, 400, { error: 'Provide either calculatorId + inputs or expression.' });
           return;
         }
         const result = await runClinicalCalculator(body.calculatorId, body.inputs || {});
-        sendJson(res, 200, result);
+        sendJson(req, res, 200, result);
         return;
       }
 
@@ -284,7 +362,7 @@ export function createVitaLensServer(port = DEFAULT_PORT): http.Server {
       if (method === 'GET' && pathname === '/api/guidelines') {
         const q = urlObj.searchParams.get('q')?.trim();
         const guidelines = q ? searchClinicalGuidelines(q, [], 12) : CLINICAL_GUIDELINES;
-        sendJson(res, 200, { guidelines });
+        sendJson(req, res, 200, { guidelines });
         return;
       }
 
@@ -292,12 +370,15 @@ export function createVitaLensServer(port = DEFAULT_PORT): http.Server {
       if (method === 'POST' && pathname === '/api/analyze') {
         const body = await readJsonBody<AnalyzeRequest>(req);
         if (!body.patientId || !body.prompt) {
-          sendJson(res, 400, { error: 'patientId and prompt are required.' });
+          sendJson(req, res, 400, { error: 'patientId and prompt are required.' });
           return;
+        }
+        if (body.customRuntimeUrl !== undefined && body.customRuntimeUrl.trim() !== '') {
+          validateLocalRuntimeUrl(body.customRuntimeUrl);
         }
         const mode = body.mode === 'clinician' ? 'clinician' : 'patient';
         const analysis = await analyzeClinicalCase({ ...body, mode });
-        sendJson(res, 200, analysis);
+        sendJson(req, res, 200, analysis);
         return;
       }
 
@@ -308,11 +389,19 @@ export function createVitaLensServer(port = DEFAULT_PORT): http.Server {
         }
       }
 
-      sendJson(res, 404, { error: `Route not found: ${method} ${pathname}` });
+      sendJson(req, res, 404, { error: `Route not found: ${method} ${pathname}` });
     } catch (err) {
+      if (err instanceof HttpRequestError) {
+        sendJson(req, res, err.statusCode, { error: err.message });
+        return;
+      }
       const msg = (err as Error).message || 'Internal server error';
-      const status = /not found/i.test(msg) ? 404 : /invalid|missing|required|exceeds|must be/i.test(msg) ? 400 : 500;
-      sendJson(res, status, { error: msg });
+      const status = /not found/i.test(msg)
+        ? 404
+        : /invalid|missing|required|exceeds|must be|below minimum|unknown calculator|blocked|forbidden|non-local|loopback|strictly positive/i.test(msg)
+          ? 400
+          : 500;
+      sendJson(req, res, status, { error: msg });
     }
   });
 }

@@ -80,7 +80,7 @@ const MOCK_PATIENTS: PatientSummary[] = [
       {
         organ: 'kidneys',
         severity: 'alert',
-        summary: 'eGFR declined 68 to 41, K+ 5.3 H',
+        summary: 'eGFR declined 69.9 to 39.8, K+ 5.3 H',
         linkedLabCodes: ['egfr', 'creatinine', 'potassium'],
         linkedConditionIds: ['cond-ev-1'],
       },
@@ -171,17 +171,17 @@ const MOCK_BUNDLE: PatientCaseBundle = {
       unit: 'mL/min/1.73m²',
       category: 'laboratory',
       referenceLow: 60,
-      latestValue: 41,
+      latestValue: 39.8,
       latestDate: '2026-03-18',
       latestFlag: 'L',
-      deltaFromFirst: -27,
-      percentChangeFromFirst: -39.7,
+      deltaFromFirst: -30.1,
+      percentChangeFromFirst: -43.1,
       direction: 'down',
       severity: 'alert',
       organ: 'kidneys',
       points: [
-        { date: '2023-04-12', value: 68, flag: 'N' },
-        { date: '2026-03-18', value: 41, flag: 'L' },
+        { date: '2023-04-12', value: 69.9, flag: 'N' },
+        { date: '2026-03-18', value: 39.8, flag: 'L' },
       ],
     },
   ],
@@ -206,7 +206,7 @@ const MOCK_BUNDLE: PatientCaseBundle = {
     {
       organ: 'kidneys',
       severity: 'alert',
-      summary: 'eGFR declined 68 to 41 (Stage G3b), K+ 5.3 H',
+      summary: 'eGFR declined 69.9 to 39.8 (Stage G3b), K+ 5.3 H',
       linkedLabCodes: ['egfr', 'creatinine'],
       linkedConditionIds: ['cond-ev-1'],
     },
@@ -217,7 +217,7 @@ const MOCK_BUNDLE: PatientCaseBundle = {
       severity: 'high',
       title: 'Triple-Whammy Nephrotoxicity: OTC Ibuprofen + Lisinopril in CKD G3b',
       medicationsInvolved: ['Ibuprofen', 'Lisinopril'],
-      labTriggers: ['eGFR 41', 'K+ 5.3'],
+      labTriggers: ['eGFR 39.8', 'K+ 5.3'],
       mechanism: 'NSAID afferent vasoconstriction + ACEi efferent dilation',
       clinicalRisk: 'Acute kidney injury and hyperkalemia',
       patientFriendlyExplanation:
@@ -286,9 +286,9 @@ const MOCK_CALCULATORS: CalculatorDefinition[] = [
 const MOCK_CALC_RESULT: CalculatorResult = {
   id: 'ckd_epi_2021',
   name: 'CKD-EPI 2021 Race-Free eGFR',
-  value: 40.9,
+  value: 39.8,
   unit: 'mL/min/1.73m²',
-  formatted: '40.9 mL/min/1.73m²',
+  formatted: '39.8 mL/min/1.73m²',
   severity: 'alert',
   interpretation: 'KDIGO Stage G3b (moderately to severely decreased GFR).',
   formulaText: '142 * ...',
@@ -323,10 +323,10 @@ const MOCK_ANALYZE_RESPONSE: AnalyzeResponse = {
   modelUsed: 'Offline Clinical Synthesis Engine',
   latencyMs: 42,
   headline: 'Urgent Medication Safety Review Needed for Kidneys',
-  summaryMarkdown: 'Your kidney filtration score (**eGFR 40.9**) has dropped alongside daily OTC ibuprofen [1].',
+  summaryMarkdown: 'Your kidney filtration score (**eGFR 39.8**) has dropped alongside daily OTC ibuprofen [1].',
   keyFindings: [
     {
-      title: 'eGFR 40.9 (Stage G3b)',
+      title: 'eGFR 39.8 (Stage G3b)',
       detail: 'Calculated via sandboxed Python CKD-EPI 2021 equation.',
       severity: 'alert',
       citationIds: [1],
@@ -337,7 +337,7 @@ const MOCK_ANALYZE_RESPONSE: AnalyzeResponse = {
     {
       condition: 'NSAID + ACEi Hemodynamic AKI on CKD',
       likelihood: 'high',
-      supportingEvidence: 'eGFR drop 68->41 with daily ibuprofen 600mg TID',
+      supportingEvidence: 'eGFR drop 69.9->39.8 with daily ibuprofen 600mg TID',
       nextDiagnosticStep: 'Hold OTC NSAID and recheck BMP in 1-2 weeks',
       citationIds: [1],
     },
@@ -373,7 +373,7 @@ const MOCK_ANALYZE_RESPONSE: AnalyzeResponse = {
       status: 'completed',
       durationMs: 32,
       inputSummary: 'Scr 1.48, Age 62, Female',
-      outputSummary: '40.9 mL/min/1.73m² (Stage G3b)',
+      outputSummary: '39.8 mL/min/1.73m² (Stage G3b)',
       payload: MOCK_CALC_RESULT,
     },
   ],
@@ -392,11 +392,11 @@ const MOCK_PREP_BRIEF: PrepBriefResponse = {
       code: 'egfr',
       name: 'eGFR',
       firstDate: '2023-04-12',
-      firstValue: 68,
+      firstValue: 69.9,
       latestDate: '2026-03-18',
-      latestValue: 41,
+      latestValue: 39.8,
       unit: 'mL/min/1.73m²',
-      deltaText: '-27',
+      deltaText: '-30.1',
       status: 'alert',
     },
   ],
@@ -465,7 +465,7 @@ describe('VitaLens Frontend Workbench UI', () => {
 
     // Wait for initial auto-analysis and sandboxed Python calculator result
     await waitFor(() => {
-      expect(screen.getByTestId('calculator-result').textContent).toContain('40.9 mL/min/1.73m²');
+      expect(screen.getByTestId('calculator-result').textContent).toContain('39.8 mL/min/1.73m²');
       expect(screen.getByTestId('tool-trace-panel')).toBeTruthy();
     });
 

@@ -29,6 +29,7 @@ interface GpuMesh {
   vao: WebGLVertexArrayObject;
   posBuffer: WebGLBuffer;
   normBuffer: WebGLBuffer;
+  detailBuffer: WebGLBuffer | null;
   idxBuffer: WebGLBuffer;
   indexCount: number;
 }
@@ -58,6 +59,25 @@ const DEFAULT_CAMERA = {
 };
 
 const INTERNAL_ORGANS: OrganId[] = ['heart', 'brain', 'lungs', 'liver', 'kidneys', 'vascular'];
+
+function organKindCode(id: OrganId): number {
+  switch (id) {
+    case 'liver':
+      return 0.0;
+    case 'brain':
+      return 1.0;
+    case 'lungs':
+      return 2.0;
+    case 'heart':
+      return 3.0;
+    case 'vascular':
+      return 4.0;
+    case 'kidneys':
+      return 5.0;
+    case 'skin':
+      return 6.0;
+  }
+}
 
 function severityBaseColor(severity: SeverityLevel): Vec3 {
   switch (severity) {
@@ -116,7 +136,7 @@ function createProgram(gl: WebGL2RenderingContext, vertSrc: string, fragSrc: str
   return program;
 }
 
-function uploadMesh(gl: WebGL2RenderingContext, mesh: MeshData): GpuMesh {
+function uploadMesh(gl: WebGL2RenderingContext, mesh: MeshData, includeDetail = false): GpuMesh {
   const vao = gl.createVertexArray();
   const posBuffer = gl.createBuffer();
   const normBuffer = gl.createBuffer();
@@ -137,11 +157,34 @@ function uploadMesh(gl: WebGL2RenderingContext, mesh: MeshData): GpuMesh {
   gl.enableVertexAttribArray(1);
   gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
 
+  let detailBuffer: WebGLBuffer | null = null;
+  if (includeDetail || mesh.detail) {
+    detailBuffer = gl.createBuffer();
+    if (!detailBuffer) {
+      throw new Error('Failed to allocate WebGL2 detail buffer');
+    }
+    let detailData = mesh.detail;
+    if (!detailData) {
+      const vCount = mesh.positions.length / 3;
+      detailData = new Float32Array(vCount * 4);
+      for (let i = 0; i < vCount; i++) {
+        detailData[i * 4] = 0.65;
+        detailData[i * 4 + 1] = 0.0;
+        detailData[i * 4 + 2] = 1.0;
+        detailData[i * 4 + 3] = 0.5;
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, detailBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, detailData, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 0);
+  }
+
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuffer);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
 
   gl.bindVertexArray(null);
-  return { vao, posBuffer, normBuffer, idxBuffer, indexCount: mesh.indices.length };
+  return { vao, posBuffer, normBuffer, detailBuffer, idxBuffer, indexCount: mesh.indices.length };
 }
 
 function uploadLines(gl: WebGL2RenderingContext, positions: Float32Array): GpuLines {
@@ -265,6 +308,9 @@ export class AnatomyEngine {
       uViewProj: gl.getUniformLocation(this.organProgram, 'uViewProj'),
       uPulseCenter: gl.getUniformLocation(this.organProgram, 'uPulseCenter'),
       uPulseAmount: gl.getUniformLocation(this.organProgram, 'uPulseAmount'),
+      uBreathAmount: gl.getUniformLocation(this.organProgram, 'uBreathAmount'),
+      uTime: gl.getUniformLocation(this.organProgram, 'uTime'),
+      uOrganKind: gl.getUniformLocation(this.organProgram, 'uOrganKind'),
       uCameraPos: gl.getUniformLocation(this.organProgram, 'uCameraPos'),
       uBaseColor: gl.getUniformLocation(this.organProgram, 'uBaseColor'),
       uRimColor: gl.getUniformLocation(this.organProgram, 'uRimColor'),
@@ -287,12 +333,12 @@ export class AnatomyEngine {
       uAlpha: gl.getUniformLocation(this.lineProgram, 'uAlpha'),
     };
 
-    this.torsoGpu = uploadMesh(gl, this.scene.torsoShell);
+    this.torsoGpu = uploadMesh(gl, this.scene.torsoShell, false);
     this.linesGpu = uploadLines(gl, this.scene.referenceLines.positions);
 
     for (const organId of Object.keys(this.scene.organs) as OrganId[]) {
       const spec = this.scene.organs[organId];
-      this.organGpus.set(organId, uploadMesh(gl, spec.mesh));
+      this.organGpus.set(organId, uploadMesh(gl, spec.mesh, true));
     }
   }
 
@@ -529,11 +575,15 @@ export class AnatomyEngine {
     const viewProj = mat4Multiply(proj, view);
     this.invViewProj = mat4Invert(viewProj);
 
-    // 72 BPM physiological double-peak systolic pulse (1.2 beats/sec)
+    // 72 BPM physiological double-peak systolic/diastolic cardiac pulse (1.2 beats/sec)
     const beatPhase = (this.elapsedSec * 1.2) % 1.0;
-    const lub = Math.exp(-Math.pow((beatPhase - 0.14) / 0.055, 2));
-    const dub = 0.45 * Math.exp(-Math.pow((beatPhase - 0.34) / 0.06, 2));
+    const lub = Math.exp(-Math.pow((beatPhase - 0.14) / 0.052, 2));
+    const dub = 0.44 * Math.exp(-Math.pow((beatPhase - 0.34) / 0.058, 2));
     const heartPulse = (lub + dub) * 0.048;
+
+    // Calm physiological tidal respiratory breathing (~14 breaths/min = 0.2333 Hz)
+    const breathCycle = 0.5 + 0.5 * Math.sin(this.elapsedSec * (14 / 60) * Math.PI * 2 - Math.PI * 0.5);
+    const breathAmount = Math.pow(breathCycle, 1.25);
 
     // Alert beacon pulse (smooth 0..1)
     const alertWave = 0.5 + 0.5 * Math.sin(this.elapsedSec * 3.6);
@@ -549,6 +599,8 @@ export class AnatomyEngine {
 
       gl.uniformMatrix4fv(this.organUniforms.uViewProj, false, viewProj);
       gl.uniform3f(this.organUniforms.uCameraPos, camPos[0], camPos[1], camPos[2]);
+      gl.uniform1f(this.organUniforms.uTime, this.elapsedSec);
+      gl.uniform1f(this.organUniforms.uBreathAmount, breathAmount);
       gl.uniform1f(this.organUniforms.uIsDermalShell, 0.0);
 
       for (const id of INTERNAL_ORGANS) {
@@ -562,15 +614,16 @@ export class AnatomyEngine {
         const isSelected = this.selectedOrgan === id;
         const isHovered = this.hoveredOrgan === id;
         const highlight = isSelected ? 1.0 : isHovered ? 0.65 : 0.0;
-        const dimFactor = this.selectedOrgan && !isSelected && !isHovered ? 0.48 : 1.0;
+        const dimFactor = this.selectedOrgan && !isSelected && !isHovered ? 0.46 : 1.0;
         const alertPulse = severity === 'alert' ? alertWave : severity === 'watch' ? alertWave * 0.25 : 0.0;
 
-        const pulseAmt = id === 'heart' ? heartPulse : severity === 'alert' ? alertWave * 0.015 : 0.0;
+        const pulseAmt = id === 'heart' ? heartPulse : severity === 'alert' ? alertWave * 0.014 : 0.0;
+        gl.uniform1f(this.organUniforms.uOrganKind, organKindCode(id));
         gl.uniform3f(this.organUniforms.uPulseCenter, spec.center[0], spec.center[1], spec.center[2]);
         gl.uniform1f(this.organUniforms.uPulseAmount, pulseAmt);
         gl.uniform3f(this.organUniforms.uBaseColor, base[0], base[1], base[2]);
         gl.uniform3f(this.organUniforms.uRimColor, rim[0], rim[1], rim[2]);
-        gl.uniform1f(this.organUniforms.uAlpha, 0.96);
+        gl.uniform1f(this.organUniforms.uAlpha, 0.98);
         gl.uniform1f(this.organUniforms.uHighlight, highlight);
         gl.uniform1f(this.organUniforms.uDimFactor, dimFactor);
         gl.uniform1f(this.organUniforms.uAlertPulse, alertPulse);
@@ -644,6 +697,9 @@ export class AnatomyEngine {
 
       gl.uniformMatrix4fv(this.organUniforms.uViewProj, false, viewProj);
       gl.uniform3f(this.organUniforms.uCameraPos, camPos[0], camPos[1], camPos[2]);
+      gl.uniform1f(this.organUniforms.uTime, this.elapsedSec);
+      gl.uniform1f(this.organUniforms.uBreathAmount, 0.0);
+      gl.uniform1f(this.organUniforms.uOrganKind, organKindCode('skin'));
       gl.uniform3f(this.organUniforms.uPulseCenter, 0, 0.2, 0);
       gl.uniform1f(this.organUniforms.uPulseAmount, 0.0);
       gl.uniform3f(this.organUniforms.uBaseColor, base[0], base[1], base[2]);
@@ -683,6 +739,7 @@ export class AnatomyEngine {
         if (!m) return;
         gl.deleteBuffer(m.posBuffer);
         gl.deleteBuffer(m.normBuffer);
+        if (m.detailBuffer) gl.deleteBuffer(m.detailBuffer);
         gl.deleteBuffer(m.idxBuffer);
         gl.deleteVertexArray(m.vao);
       };

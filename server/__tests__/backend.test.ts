@@ -1,6 +1,6 @@
 // @vitest-environment node
 import fs from 'node:fs';
-import type http from 'node:http';
+import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -13,10 +13,16 @@ import type {
   SystemStatusResponse,
   UploadCaseResponse,
 } from '../../src/shared/types.js';
-import { resetPatientStore, resolveUploadedFilePath } from '../fhirStore.js';
+import { getPatientBundle, resetPatientStore, resolveUploadedFilePath } from '../fhirStore.js';
 import { CLINICAL_GUIDELINES, searchClinicalGuidelines } from '../guidelines.js';
 import { createVitaLensServer } from '../index.js';
-import { evalSafeClinicalExpression, runClinicalCalculator } from '../pythonSandbox.js';
+import { validateLocalRuntimeUrl } from '../medgemmaClient.js';
+import {
+  buildPythonCandidates,
+  evalSafeClinicalExpression,
+  isSupportedPythonVersion,
+  runClinicalCalculator,
+} from '../pythonSandbox.js';
 
 // Tiny valid 1x1 PNG for offline upload integration testing
 const TINY_PNG_DATA_URL =
@@ -209,6 +215,192 @@ describe('Real Sandboxed Python Clinical Calculator Engine (10 Calculators + AST
     expect(sensitive.severity).toBe('normal');
   });
 
+  it('verifies exact CKD-EPI 2021 parity between FHIR eGFR timelines and Python sandbox across all patients and dates', async () => {
+    const calcAgeOnDate = (birthDate: string, isoDate: string): number => {
+      const [by, bm, bd] = birthDate.split('-').map(Number);
+      const [y, m, d] = isoDate.split('-').map(Number);
+      return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0);
+    };
+
+    for (const pid of ['elena-vance', 'marcus-chen', 'priya-nair']) {
+      const bundle = getPatientBundle(pid);
+      expect(bundle).toBeTruthy();
+      const egfrSeries = bundle!.labTrends.find((t) => t.code === 'egfr');
+      const crSeries = bundle!.labTrends.find((t) => t.code === 'creatinine');
+      expect(egfrSeries?.points.length).toBeGreaterThanOrEqual(1);
+      expect(egfrSeries!.points.length).toBe(crSeries!.points.length);
+
+      for (let i = 0; i < egfrSeries!.points.length; i += 1) {
+        const egfrPt = egfrSeries!.points[i];
+        const crPt = crSeries!.points[i];
+        expect(egfrPt.date).toBe(crPt.date);
+        const exactAge = calcAgeOnDate(bundle!.patient.birthDate, egfrPt.date);
+        const pyRes = await runClinicalCalculator('ckd_epi_2021', {
+          creatinine_mg_dl: crPt.value,
+          age: exactAge,
+          sex: bundle!.patient.sex,
+        });
+        expect(Math.abs(egfrPt.value - pyRes.value)).toBeLessThanOrEqual(0.1);
+      }
+    }
+  });
+
+  it('verifies MELD-Na OPTN edge cases (Na clamp, MELD(i) <= 11 skip, Cr cap 4.0 & dialysis)', async () => {
+    // MELD(i) <= 11 skips sodium adjustment even with severe hyponatremia (Na 125)
+    const lowNormal = await runClinicalCalculator('meld_na', {
+      bilirubin_mg_dl: 0.5,
+      inr: 0.9,
+      creatinine_mg_dl: 0.7,
+      sodium_meq_l: 125,
+      dialysis_twice_past_week: false,
+    });
+    expect(lowNormal.value).toBe(6);
+
+    const boundary11 = await runClinicalCalculator('meld_na', {
+      bilirubin_mg_dl: 1.2,
+      inr: 1.2,
+      creatinine_mg_dl: 1.2,
+      sodium_meq_l: 125,
+      dialysis_twice_past_week: false,
+    });
+    expect(boundary11.secondaryValues?.meldInitial.value).toBe(11);
+    expect(boundary11.value).toBe(11);
+
+    // Sodium clamping: Na < 125 equals Na = 125; Na > 137 equals Na = 137
+    const na115 = await runClinicalCalculator('meld_na', {
+      bilirubin_mg_dl: 3.5,
+      inr: 1.8,
+      creatinine_mg_dl: 1.9,
+      sodium_meq_l: 115,
+      dialysis_twice_past_week: false,
+    });
+    const na125 = await runClinicalCalculator('meld_na', {
+      bilirubin_mg_dl: 3.5,
+      inr: 1.8,
+      creatinine_mg_dl: 1.9,
+      sodium_meq_l: 125,
+      dialysis_twice_past_week: false,
+    });
+    expect(na115.value).toBe(na125.value);
+    expect(na125.value).toBe(30);
+
+    const na148 = await runClinicalCalculator('meld_na', {
+      bilirubin_mg_dl: 3.5,
+      inr: 1.8,
+      creatinine_mg_dl: 1.9,
+      sodium_meq_l: 148,
+      dialysis_twice_past_week: false,
+    });
+    const na137 = await runClinicalCalculator('meld_na', {
+      bilirubin_mg_dl: 3.5,
+      inr: 1.8,
+      creatinine_mg_dl: 1.9,
+      sodium_meq_l: 137,
+      dialysis_twice_past_week: false,
+    });
+    expect(na148.value).toBe(na137.value);
+    expect(na137.value).toBe(24);
+
+    // Creatinine cap at 4.0 and dialysis override to 4.0 match exactly
+    const highCr = await runClinicalCalculator('meld_na', {
+      bilirubin_mg_dl: 2.0,
+      inr: 1.5,
+      creatinine_mg_dl: 8.5,
+      sodium_meq_l: 135,
+      dialysis_twice_past_week: false,
+    });
+    const dialysisCr = await runClinicalCalculator('meld_na', {
+      bilirubin_mg_dl: 2.0,
+      inr: 1.5,
+      creatinine_mg_dl: 1.1,
+      sodium_meq_l: 135,
+      dialysis_twice_past_week: true,
+    });
+    expect(highCr.value).toBe(dialysisCr.value);
+    expect(highCr.value).toBe(28);
+
+    // Extreme values clamp cleanly to 40
+    const extreme = await runClinicalCalculator('meld_na', {
+      bilirubin_mg_dl: 35.0,
+      inr: 6.5,
+      creatinine_mg_dl: 5.0,
+      sodium_meq_l: 125,
+      dialysis_twice_past_week: true,
+    });
+    expect(extreme.value).toBe(40);
+  });
+
+  it('verifies CHA2DS2-VASc age mutual exclusivity (Age 78 -> +2 not +3, max score 9) and Winter acidosis note', async () => {
+    const age78Male = await runClinicalCalculator('cha2ds2_vasc', {
+      chf: false,
+      hypertension: false,
+      age: 78,
+      diabetes: false,
+      stroke_tia_te: false,
+      vascular_disease: false,
+      sex: 'male',
+    });
+    expect(age78Male.value).toBe(2);
+    expect(age78Male.secondaryValues?.agePoints.value).toBe(2);
+
+    const maxScore = await runClinicalCalculator('cha2ds2_vasc', {
+      chf: true,
+      hypertension: true,
+      age: 82,
+      diabetes: true,
+      stroke_tia_te: true,
+      vascular_disease: true,
+      sex: 'female',
+    });
+    expect(maxScore.value).toBe(9);
+
+    // Winter's formula explicitly notes applicability to metabolic acidosis when HCO3 >= 22
+    const normalAg = await runClinicalCalculator('anion_gap', {
+      sodium: 140,
+      chloride: 104,
+      bicarbonate: 25,
+      albumin: 4.0,
+    });
+    expect(normalAg.value).toBe(11.0);
+    expect(normalAg.interpretation).toMatch(/metabolic acidosis/i);
+    expect(String(normalAg.secondaryValues?.wintersPaco2.value)).toContain('HCO₃ ≥22');
+
+    // Lipid ratios handles TG >= 400 without mislabeling Non-HDL as LDL
+    const highTg = await runClinicalCalculator('lipid_ratios', {
+      total_cholesterol: 280,
+      hdl: 40,
+      triglycerides: 480,
+    });
+    expect(highTg.value).toBe(240);
+    expect(String(highTg.secondaryValues?.ldl.value)).toContain('Friedewald invalid');
+  });
+
+  it('verifies cross-platform Python candidate ordering and >= 3.9 version guard', () => {
+    const winCandidates = buildPythonCandidates('win32', undefined);
+    expect(winCandidates.map((c) => `${c.bin} ${c.prefixArgs.join(' ')}`)).toEqual([
+      'py -3.12 -I',
+      'py -3 -I',
+      'python -I',
+      'python3 -I',
+    ]);
+    const macCandidates = buildPythonCandidates('darwin', undefined);
+    expect(macCandidates.map((c) => `${c.bin} ${c.prefixArgs.join(' ')}`)).toEqual([
+      'python3 -I',
+      'python -I',
+    ]);
+    const linuxCandidates = buildPythonCandidates('linux', undefined);
+    expect(linuxCandidates.map((c) => `${c.bin} ${c.prefixArgs.join(' ')}`)).toEqual([
+      'python3 -I',
+      'python -I',
+    ]);
+
+    expect(isSupportedPythonVersion('3.8.18')).toBe(false);
+    expect(isSupportedPythonVersion('2.7.18')).toBe(false);
+    expect(isSupportedPythonVersion('3.9.0')).toBe(true);
+    expect(isSupportedPythonVersion('3.12.8')).toBe(true);
+    expect(isSupportedPythonVersion('3.13.1')).toBe(true);
+  });
+
   it('evaluates safe whitelisted math expressions and strictly blocks code injection', async () => {
     const safe = await evalSafeClinicalExpression('round(math.sqrt((h * w) / 3600), 2)', { h: 175, w: 70 });
     expect(safe.ok).toBe(true);
@@ -232,8 +424,23 @@ describe('Real Sandboxed Python Clinical Calculator Engine (10 Calculators + AST
 });
 
 describe('Clinical Guidelines Corpus & Search', () => {
-  it('contains 12 grounded guideline chunks and ranks renal/med-safety queries accurately', () => {
+  it('contains 12 grounded guideline chunks with verified real-world publication years and ranks queries accurately', () => {
     expect(CLINICAL_GUIDELINES.length).toBe(12);
+    const yearsById = Object.fromEntries(CLINICAL_GUIDELINES.map((g) => [g.id, g.year]));
+    expect(yearsById).toEqual({
+      1: 2024,
+      2: 2026,
+      3: '2013 / 2024',
+      4: 2019,
+      5: 2024,
+      6: 2019,
+      7: 2014,
+      8: 2018,
+      9: 2023,
+      10: '2020 / 2024',
+      11: '2016 / 2021',
+      12: 2018,
+    });
     const renalHits = searchClinicalGuidelines('ibuprofen lisinopril hyperkalemia egfr metformin', ['kidneys'], 4);
     const ids = renalHits.map((g) => g.id);
     expect(ids).toContain(1);
@@ -291,7 +498,7 @@ describe('VitaLens HTTP API Integration (FHIR, Interactions, Analyze, Prep Brief
     // Case 1: Elena Vance
     const elena = (await (await fetch(`${baseUrl}/api/patients/elena-vance`)).json()) as PatientCaseBundle;
     const egfrTrend = elena.labTrends.find((t) => t.code === 'egfr');
-    expect(egfrTrend?.points.map((p) => p.value)).toEqual([68, 61, 55, 49, 44, 41]);
+    expect(egfrTrend?.points.map((p) => p.value)).toEqual([69.9, 61.9, 54.5, 48.6, 43.5, 39.8]);
     expect(elena.latestLabs.creatinine.value).toBe(1.48);
     expect(elena.latestLabs.potassium.value).toBe(5.3);
     expect(elena.latestLabs.hba1c.value).toBe(8.4);
@@ -457,5 +664,127 @@ describe('VitaLens HTTP API Integration (FHIR, Interactions, Analyze, Prep Brief
     const aliasData = (await aliasResp.json()) as UploadCaseResponse;
     expect(aliasData.createdNewPatient).toBe(false);
     expect(aliasData.bundle.clinicalNotes.length).toBe(2);
+  });
+
+  it('rejects NaN, Infinity, zero, and negative calculator inputs cleanly with HTTP 400', async () => {
+    const invalidPayloads = [
+      { calculatorId: 'ckd_epi_2021', inputs: { creatinine_mg_dl: 0, age: 62, sex: 'female' } },
+      { calculatorId: 'ckd_epi_2021', inputs: { creatinine_mg_dl: -1.4, age: 62, sex: 'female' } },
+      { calculatorId: 'ckd_epi_2021', inputs: { creatinine_mg_dl: 1.48, age: 0, sex: 'female' } },
+      { calculatorId: 'ckd_epi_2021', inputs: { creatinine_mg_dl: 'NaN', age: 62, sex: 'female' } },
+      { calculatorId: 'ckd_epi_2021', inputs: { creatinine_mg_dl: 'Infinity', age: 62, sex: 'female' } },
+      { calculatorId: 'bmi_bsa', inputs: { weight_kg: 70, height_cm: 0 } },
+      { calculatorId: 'homa_ir', inputs: { fasting_glucose_mg_dl: -10, fasting_insulin_uiu_ml: 12 } },
+      { calculatorId: 'lipid_ratios', inputs: { total_cholesterol: 150, hdl: 160, triglycerides: 100 } },
+    ];
+
+    for (const body of invalidPayloads) {
+      const resp = await fetch(`${baseUrl}/api/calculate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(resp.status).toBe(400);
+      const errJson = (await resp.json()) as { error?: string };
+      expect(errJson.error).toBeTruthy();
+    }
+  });
+
+  it('enforces strict SSRF & privacy guard rejecting non-loopback or non-HTTP custom URLs with HTTP 400', async () => {
+    const ssrfUrls = [
+      'http://example.com',
+      'https://example.com/v1',
+      'http://169.254.169.254/latest/meta-data/',
+      'file:///etc/passwd',
+      'http://localhost.evil.com:8080',
+      'http://127.0.0.1.nip.io:8080',
+      'http://evil.com@127.0.0.1:8080',
+      'http://0.0.0.0:8080',
+    ];
+
+    for (const badUrl of ssrfUrls) {
+      expect(() => validateLocalRuntimeUrl(badUrl)).toThrow();
+
+      const statusResp = await fetch(`${baseUrl}/api/status?customUrl=${encodeURIComponent(badUrl)}`);
+      expect(statusResp.status).toBe(400);
+      const statusBody = (await statusResp.json()) as { error?: string };
+      expect(statusBody.error).toBeTruthy();
+
+      const analyzeResp = await fetch(`${baseUrl}/api/analyze`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          patientId: 'elena-vance',
+          prompt: 'Summarize labs',
+          mode: 'patient',
+          customRuntimeUrl: badUrl,
+          forceOfflineEngine: true,
+        }),
+      });
+      expect(analyzeResp.status).toBe(400);
+    }
+
+    // Valid loopback addresses pass URL validation cleanly
+    expect(validateLocalRuntimeUrl('http://127.0.0.1:8080/v1')).toBe('http://127.0.0.1:8080/v1');
+    expect(validateLocalRuntimeUrl('http://localhost:11434')).toBe('http://localhost:11434');
+    expect(validateLocalRuntimeUrl('http://[::1]:1234')).toBe('http://[::1]:1234');
+  });
+
+  it('blocks path traversal attacks and forged non-image upload payloads cleanly', async () => {
+    expect(resolveUploadedFilePath('../../etc/passwd')).toBeNull();
+    expect(resolveUploadedFilePath('..%2F..%2Fserver/index.ts')).toBeNull();
+    expect(resolveUploadedFilePath('..\\..\\package.json')).toBeNull();
+
+    const rawGet = (rawPath: string) =>
+      new Promise<{ statusCode: number; body: string }>((resolve, reject) => {
+        const parsed = new URL(baseUrl);
+        const req = http.request(
+          {
+            hostname: parsed.hostname,
+            port: parsed.port,
+            path: rawPath,
+            method: 'GET',
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (c: Buffer) => chunks.push(c));
+            res.on('end', () =>
+              resolve({
+                statusCode: res.statusCode ?? 0,
+                body: Buffer.concat(chunks).toString('utf-8'),
+              }),
+            );
+          },
+        );
+        req.on('error', reject);
+        req.end();
+      });
+
+    const traversalPaths = [
+      '/api/uploads/../../etc/passwd',
+      '/api/uploads/..%2F..%2Fserver/index.ts',
+      '/api/uploads/..%2F..%2Fserver%2Findex.ts',
+      '/../../etc/passwd',
+      '/..%2F..%2Fserver/index.ts',
+    ];
+    for (const p of traversalPaths) {
+      const r = await rawGet(p);
+      expect(r.statusCode).toBe(400);
+      expect(r.body).not.toContain('createVitaLensServer');
+    }
+
+    // Forged HTML disguised as PNG fails binary magic-byte validation with HTTP 400
+    const fakePngBase64 = Buffer.from('<script>alert(1)</script>').toString('base64');
+    const forgedResp = await fetch(`${baseUrl}/api/upload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        patientName: 'Test Forged Upload',
+        imageDataUrl: `data:image/png;base64,${fakePngBase64}`,
+      }),
+    });
+    expect(forgedResp.status).toBe(400);
+    const forgedBody = (await forgedResp.json()) as { error?: string };
+    expect(forgedBody.error).toMatch(/magic bytes/i);
   });
 });

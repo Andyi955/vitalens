@@ -1,6 +1,7 @@
 {
   "name": "vitalens",
   "version": "1.0.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "description": "VitaLens — Local-First Multimodal Clinical & Personal Health Copilot powered by MedGemma 2",

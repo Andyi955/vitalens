@@ -59,6 +59,7 @@ export function App() {
 
   // Runtime Preferences
   const [customRuntimeUrl, setCustomRuntimeUrl] = useState<string>('');
+  const [rescanError, setRescanError] = useState<string | null>(null);
   const [preferredRuntime, setPreferredRuntime] = useState<RuntimeKind | undefined>(undefined);
   const [preferredModel, setPreferredModel] = useState<string | undefined>(undefined);
   const [rescanning, setRescanning] = useState<boolean>(false);
@@ -241,10 +242,13 @@ export function App() {
   // Rescan local LM Studio / Ollama / llama-server runtimes
   const handleRescanRuntimes = async (customUrl?: string) => {
     setRescanning(true);
-    setCustomRuntimeUrl(customUrl ?? '');
+    setRescanError(null);
     try {
       const fresh = await api.getStatus(customUrl);
+      setCustomRuntimeUrl(customUrl ?? '');
       setSystemStatus(fresh);
+    } catch (err) {
+      setRescanError((err as Error).message || 'Invalid custom runtime URL');
     } finally {
       setRescanning(false);
     }
@@ -565,6 +569,7 @@ export function App() {
         open={modelSetupOpen}
         status={systemStatus}
         customRuntimeUrl={customRuntimeUrl}
+        rescanError={rescanError}
         preferredRuntime={preferredRuntime}
         preferredModel={preferredModel}
         rescanning={rescanning}
@@ -573,7 +578,10 @@ export function App() {
           setPreferredRuntime(rt);
           setPreferredModel(model);
         }}
-        onClose={() => setModelSetupOpen(false)}
+        onClose={() => {
+          setRescanError(null);
+          setModelSetupOpen(false);
+        }}
       />
 
       <UploadModal

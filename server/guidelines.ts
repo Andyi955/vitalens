@@ -10,8 +10,8 @@ import type {
 export const CLINICAL_GUIDELINES: ClinicalGuidelineChunk[] = [
   {
     id: 1,
-    shortTitle: 'KDIGO 2024 CKD Evaluation & Management',
-    source: 'Kidney Disease: Improving Global Outcomes (KDIGO) CKD Work Group',
+    shortTitle: 'KDIGO 2024 Clinical Practice Guideline for CKD',
+    source: 'Kidney Disease: Improving Global Outcomes (KDIGO) CKD Work Group (Kidney Int)',
     year: 2024,
     category: 'renal',
     keywords: [
@@ -40,8 +40,8 @@ export const CLINICAL_GUIDELINES: ClinicalGuidelineChunk[] = [
   },
   {
     id: 2,
-    shortTitle: 'ADA 2026 Diabetes & Metformin Renal Dosing',
-    source: 'American Diabetes Association — Standards of Care in Diabetes',
+    shortTitle: 'ADA Standards of Care in Diabetes — 2026',
+    source: 'American Diabetes Association — Standards of Care in Diabetes (Diabetes Care)',
     year: 2026,
     category: 'diabetes',
     keywords: [
@@ -68,9 +68,9 @@ export const CLINICAL_GUIDELINES: ClinicalGuidelineChunk[] = [
   },
   {
     id: 3,
-    shortTitle: 'Triple-Whammy NSAID + ACEi/ARB Nephrotoxicity',
-    source: 'Clinical Pharmacovigilance & KDIGO Acute Kidney Injury Safety Guidance',
-    year: 2024,
+    shortTitle: 'Triple-Whammy Nephrotoxicity — Lapi et al. & KDIGO',
+    source: 'Lapi et al. (BMJ 2013) & KDIGO 2024 CKD/AKI Medication Safety Guidance',
+    year: '2013 / 2024',
     category: 'medication-safety',
     keywords: [
       'nsaid',
@@ -97,9 +97,9 @@ export const CLINICAL_GUIDELINES: ClinicalGuidelineChunk[] = [
   },
   {
     id: 4,
-    shortTitle: 'IDSA/ATS Community-Acquired Pneumonia & CURB-65',
-    source: 'Infectious Diseases Society of America / American Thoracic Society CAP Guideline',
-    year: 2024,
+    shortTitle: 'ATS/IDSA Community-Acquired Pneumonia Guideline',
+    source: 'ATS/IDSA Diagnosis and Treatment of Adults with Community-Acquired Pneumonia (AJRCCM)',
+    year: 2019,
     category: 'pulmonary',
     keywords: [
       'pneumonia',
@@ -126,8 +126,8 @@ export const CLINICAL_GUIDELINES: ClinicalGuidelineChunk[] = [
   },
   {
     id: 5,
-    shortTitle: 'ACR Chest Radiograph Consolidation & Effusion Criteria',
-    source: 'American College of Radiology (ACR) Thoracic Imaging Appropriateness Criteria',
+    shortTitle: 'ACR Appropriateness Criteria: Acute Respiratory Illness',
+    source: 'American College of Radiology (ACR) Appropriateness Criteria: Acute Respiratory Illness in Immunocompetent Patients (JACR)',
     year: 2024,
     category: 'radiology',
     keywords: [
@@ -153,9 +153,9 @@ export const CLINICAL_GUIDELINES: ClinicalGuidelineChunk[] = [
   },
   {
     id: 6,
-    shortTitle: 'AAD Melanoma & Dermoscopy ABCDE Criteria',
-    source: 'American Academy of Dermatology (AAD) Clinical Practice Guideline for Cutaneous Melanoma',
-    year: 2025,
+    shortTitle: 'AAD Primary Cutaneous Melanoma Guideline',
+    source: 'American Academy of Dermatology (AAD) Guidelines of Care for the Management of Primary Cutaneous Melanoma (JAAD)',
+    year: 2019,
     category: 'dermatology',
     keywords: [
       'dermoscopy',
@@ -181,9 +181,9 @@ export const CLINICAL_GUIDELINES: ClinicalGuidelineChunk[] = [
   },
   {
     id: 7,
-    shortTitle: 'ATA Levothyroxine & Calcium Absorption Interaction',
-    source: 'American Thyroid Association (ATA) Task Force on Thyroid Hormone Replacement',
-    year: 2024,
+    shortTitle: 'ATA Guidelines for the Treatment of Hypothyroidism',
+    source: 'American Thyroid Association (ATA) Task Force on Thyroid Hormone Replacement — Guidelines for the Treatment of Hypothyroidism (Thyroid)',
+    year: 2014,
     category: 'endocrine',
     keywords: [
       'thyroid',
@@ -208,9 +208,9 @@ export const CLINICAL_GUIDELINES: ClinicalGuidelineChunk[] = [
   },
   {
     id: 8,
-    shortTitle: 'ACC/AHA Lipid Management & Secondary Dyslipidemia',
-    source: 'ACC/AHA Multisociety Guideline on the Management of Blood Cholesterol',
-    year: 2024,
+    shortTitle: 'AHA/ACC Multisociety Blood Cholesterol Guideline',
+    source: 'AHA/ACC/AACVPR/AAPA/ABC/ACPM/ADA/AGS/APhA/ASPC/NLA/PCNA Guideline on the Management of Blood Cholesterol (Circulation / JACC)',
+    year: 2018,
     category: 'cardiology',
     keywords: [
       'cholesterol',
@@ -236,9 +236,9 @@ export const CLINICAL_GUIDELINES: ClinicalGuidelineChunk[] = [
   },
   {
     id: 9,
-    shortTitle: 'ACC/AHA/HRS Atrial Fibrillation & CHA₂DS₂-VASc',
-    source: 'ACC/AHA/ACCP/HRS Guideline for the Diagnosis and Management of Atrial Fibrillation',
-    year: 2024,
+    shortTitle: 'ACC/AHA/ACCP/HRS Atrial Fibrillation Guideline',
+    source: 'ACC/AHA/ACCP/HRS Guideline for the Diagnosis and Management of Atrial Fibrillation (Circulation / JACC)',
+    year: 2023,
     category: 'cardiology',
     keywords: [
       'atrial fibrillation',
@@ -259,9 +259,9 @@ export const CLINICAL_GUIDELINES: ClinicalGuidelineChunk[] = [
   },
   {
     id: 10,
-    shortTitle: 'Electrolyte Safety: Hyperkalemia & Corrected Calcium',
-    source: 'Endocrine Society & KDIGO Dyskalemia Clinical Consensus',
-    year: 2024,
+    shortTitle: 'KDIGO Potassium Management & Electrolyte Safety',
+    source: 'KDIGO Controversies Conference on Dyskalemia (Clase et al., Kidney Int 2020) & KDIGO 2024 CKD Guideline',
+    year: '2020 / 2024',
     category: 'renal',
     keywords: [
       'potassium',
@@ -283,9 +283,9 @@ export const CLINICAL_GUIDELINES: ClinicalGuidelineChunk[] = [
   },
   {
     id: 11,
-    shortTitle: 'AASLD / OPTN MELD-Na Chronic Liver Disease Stratification',
-    source: 'American Association for the Study of Liver Diseases (AASLD) & OPTN Policy',
-    year: 2024,
+    shortTitle: 'OPTN/UNOS MELD-Na Policy & AASLD Cirrhosis Guidance',
+    source: 'OPTN/UNOS MELD-Na Allocation Policy (2016) & AASLD Practice Guidance on Cirrhosis (Biggins et al., Hepatology 2021)',
+    year: '2016 / 2021',
     category: 'hepatology',
     keywords: ['meld', 'meld-na', 'liver', 'cirrhosis', 'bilirubin', 'inr', 'hepatic', 'sodium'],
     summary:
@@ -299,9 +299,9 @@ export const CLINICAL_GUIDELINES: ClinicalGuidelineChunk[] = [
   },
   {
     id: 12,
-    shortTitle: 'ASH Venous Thromboembolism & Wells DVT Pathway',
-    source: 'American Society of Hematology (ASH) Clinical Practice Guidelines on VTE',
-    year: 2024,
+    shortTitle: 'ASH Venous Thromboembolism Diagnosis Guideline',
+    source: 'American Society of Hematology (ASH) Guidelines for Management of Venous Thromboembolism: Diagnosis (Blood Advances)',
+    year: 2018,
     category: 'hematology',
     keywords: ['dvt', 'wells', 'thrombosis', 'venous', 'ultrasound', 'd-dimer', 'swelling', 'vascular'],
     summary:

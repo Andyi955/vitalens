@@ -16,6 +16,7 @@ interface ModelSetupModalProps {
   open: boolean;
   status: SystemStatusResponse | null;
   customRuntimeUrl: string;
+  rescanError?: string | null;
   preferredRuntime?: RuntimeKind;
   preferredModel?: string;
   rescanning: boolean;
@@ -28,6 +29,7 @@ export function ModelSetupModal({
   open,
   status,
   customRuntimeUrl,
+  rescanError,
   preferredRuntime,
   preferredModel,
   rescanning,
@@ -222,6 +224,11 @@ export function ModelSetupModal({
                 Probe URL
               </button>
             </form>
+            {rescanError && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-200">
+                {rescanError}
+              </div>
+            )}
           </div>
 
           {/* Active Model Picker when local models are loaded */}

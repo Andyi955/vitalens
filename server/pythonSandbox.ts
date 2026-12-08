@@ -18,19 +18,44 @@ interface PythonCommand {
   prefixArgs: string[];
 }
 
-const PYTHON_CANDIDATES: PythonCommand[] =
-  process.platform === 'win32'
-    ? [
-        { bin: 'py', prefixArgs: ['-3.12', '-I'] },
-        { bin: 'python', prefixArgs: ['-I'] },
-        { bin: 'python3', prefixArgs: ['-I'] },
-      ]
-    : [
-        { bin: 'python3', prefixArgs: ['-I'] },
-        { bin: 'python', prefixArgs: ['-I'] },
-      ];
+const MIN_PYTHON_MAJOR = 3;
+const MIN_PYTHON_MINOR = 9;
+
+export function buildPythonCandidates(
+  platform: NodeJS.Platform = process.platform,
+  envPython = process.env.VITALENS_PYTHON,
+): PythonCommand[] {
+  const list: PythonCommand[] = [];
+  if (envPython && envPython.trim()) {
+    list.push({ bin: envPython.trim(), prefixArgs: ['-I'] });
+  }
+  if (platform === 'win32') {
+    list.push(
+      { bin: 'py', prefixArgs: ['-3.12', '-I'] },
+      { bin: 'py', prefixArgs: ['-3', '-I'] },
+      { bin: 'python', prefixArgs: ['-I'] },
+      { bin: 'python3', prefixArgs: ['-I'] },
+    );
+  } else {
+    // macOS (darwin) & Linux
+    list.push(
+      { bin: 'python3', prefixArgs: ['-I'] },
+      { bin: 'python', prefixArgs: ['-I'] },
+    );
+  }
+  return list;
+}
+
+export function isSupportedPythonVersion(versionStr: string): boolean {
+  const m = /^(\d+)\.(\d+)/.exec(versionStr.trim());
+  if (!m) return false;
+  const major = Number.parseInt(m[1], 10);
+  const minor = Number.parseInt(m[2], 10);
+  return major > MIN_PYTHON_MAJOR || (major === MIN_PYTHON_MAJOR && minor >= MIN_PYTHON_MINOR);
+}
 
 let resolvedPythonCmd: PythonCommand | null = null;
+let resolvingPythonPromise: Promise<PythonCommand> | null = null;
 let cachedPythonVersion = 'unknown';
 
 export const CALCULATOR_DEFINITIONS: CalculatorDefinition[] = [
@@ -246,21 +271,48 @@ function invokePythonOnce(cmd: PythonCommand, payload: Record<string, unknown>):
   });
 }
 
-async function runSandboxPayload(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function resolveWorkingPython(): Promise<PythonCommand> {
   if (resolvedPythonCmd) {
-    return invokePythonOnce(resolvedPythonCmd, payload);
+    return resolvedPythonCmd;
   }
-  const errors: string[] = [];
-  for (const candidate of PYTHON_CANDIDATES) {
-    try {
-      const res = await invokePythonOnce(candidate, payload);
-      resolvedPythonCmd = candidate;
-      return res;
-    } catch (err) {
-      errors.push((err as Error).message);
+  if (resolvingPythonPromise) {
+    return resolvingPythonPromise;
+  }
+
+  resolvingPythonPromise = (async () => {
+    const candidates = buildPythonCandidates();
+    const errors: string[] = [];
+    for (const candidate of candidates) {
+      try {
+        const ping = await invokePythonOnce(candidate, { action: 'ping' });
+        const version = typeof ping.pythonVersion === 'string' ? ping.pythonVersion : '';
+        if (ping.ok && isSupportedPythonVersion(version)) {
+          resolvedPythonCmd = candidate;
+          cachedPythonVersion = version;
+          return candidate;
+        }
+        errors.push(
+          `${candidate.bin} ${candidate.prefixArgs.join(' ')}: unsupported Python version "${version || 'unknown'}" (requires >= ${MIN_PYTHON_MAJOR}.${MIN_PYTHON_MINOR})`,
+        );
+      } catch (err) {
+        errors.push((err as Error).message);
+      }
     }
+    throw new Error(
+      `No working Python >= ${MIN_PYTHON_MAJOR}.${MIN_PYTHON_MINOR} runtime found for clinical sandbox: ${errors.join(' ; ')}`,
+    );
+  })();
+
+  try {
+    return await resolvingPythonPromise;
+  } finally {
+    resolvingPythonPromise = null;
   }
-  throw new Error(`No working Python runtime found for clinical sandbox: ${errors.join(' ; ')}`);
+}
+
+async function runSandboxPayload(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const cmd = await resolveWorkingPython();
+  return invokePythonOnce(cmd, payload);
 }
 
 export async function probePythonSandbox(): Promise<{ available: boolean; version: string }> {

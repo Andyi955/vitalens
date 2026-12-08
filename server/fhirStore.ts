@@ -132,11 +132,15 @@ function buildSeedPatients(): Map<string, InternalPatientRecord> {
   const map = new Map<string, InternalPatientRecord>();
 
   // -------------------------------------------------------------------------
-  // Case 1: Elena Vance (62F) — Renal, Metabolic & Medication Safety
+  // Case 1: Elena Vance (62F, DOB 1963-11-04) — Renal, Metabolic & Medication Safety
+  // Exact CKD-EPI 2021 eGFR computed per-date using Elena's exact age on each draw:
+  //   2023-04-12 (age 59, Scr 0.94) -> 69.9 | 2023-10-19 (age 59, Scr 1.04) -> 61.9
+  //   2024-05-08 (age 60, Scr 1.15) -> 54.5 | 2024-11-21 (age 61, Scr 1.26) -> 48.6
+  //   2025-07-14 (age 61, Scr 1.38) -> 43.5 | 2026-03-18 (age 62, Scr 1.48) -> 39.8
   // -------------------------------------------------------------------------
   const elenaDates = ['2023-04-12', '2023-10-19', '2024-05-08', '2024-11-21', '2025-07-14', '2026-03-18'];
   const elenaObs: FhirObservation[] = [
-    ...makeSeries('elena', 'egfr', elenaDates, [68, 61, 55, 49, 44, 41]),
+    ...makeSeries('elena', 'egfr', elenaDates, [69.9, 61.9, 54.5, 48.6, 43.5, 39.8]),
     ...makeSeries('elena', 'creatinine', elenaDates, [0.94, 1.04, 1.15, 1.26, 1.38, 1.48]),
     ...makeSeries('elena', 'potassium', elenaDates, [4.3, 4.4, 4.6, 4.8, 5.0, 5.3]),
     ...makeSeries('elena', 'hba1c', elenaDates, [6.9, 7.1, 7.4, 7.8, 8.1, 8.4]),
@@ -241,7 +245,7 @@ function buildSeedPatients(): Map<string, InternalPatientRecord> {
       {
         organ: 'kidneys',
         severity: 'alert',
-        summary: 'eGFR declined 68 → 41 (Stage G3b), Cr 1.48 H, UACR 142 H, K⁺ 5.3 H, CO₂ 21 L — Triple-Whammy NSAID+ACE-I hazard.',
+        summary: 'eGFR declined 69.9 → 39.8 (Stage G3b), Cr 1.48 H, UACR 142 H, K⁺ 5.3 H, CO₂ 21 L — Triple-Whammy NSAID+ACE-I hazard.',
         linkedLabCodes: ['egfr', 'creatinine', 'potassium', 'uacr', 'bicarbonate', 'bun'],
         linkedConditionIds: ['cond-ev-1'],
       },
@@ -277,11 +281,11 @@ function buildSeedPatients(): Map<string, InternalPatientRecord> {
         height: 1280,
         pixelSpacingMm: 0.21,
         caption:
-          'Scanned Pacific Diagnostics final report showing 7 abnormal flags: eGFR 41 L, Creatinine 1.48 H, Potassium 5.3 H, CO₂ 21 L, Glucose 186 H, HbA1c 8.4% H, UACR 142 H (non-hemolyzed).',
+          'Scanned Pacific Diagnostics final report showing key abnormal flags: eGFR 39.8 L, Creatinine 1.48 H, BUN 28 H, Potassium 5.3 H, CO₂ 21 L, Glucose 186 H, HbA1c 8.4% H, UACR 142 H (non-hemolyzed).',
         acquiredDate: '2026-03-18',
         defaultRoi: {
           id: 'roi-elena-renal',
-          label: 'Renal & Potassium Flags (eGFR 41 L · Cr 1.48 H · K⁺ 5.3 H)',
+          label: 'Renal & Potassium Flags (eGFR 39.8 L · Cr 1.48 H · K⁺ 5.3 H)',
           x: 0.50,
           y: 0.39,
           width: 0.86,
@@ -293,7 +297,7 @@ function buildSeedPatients(): Map<string, InternalPatientRecord> {
         annotations: [
           {
             id: 'roi-elena-renal',
-            label: 'Renal & K⁺ Flags (eGFR 41 L, Cr 1.48 H, K⁺ 5.3 H)',
+            label: 'Renal & K⁺ Flags (eGFR 39.8 L, Cr 1.48 H, K⁺ 5.3 H)',
             x: 0.50,
             y: 0.39,
             width: 0.86,
@@ -331,7 +335,7 @@ function buildSeedPatients(): Map<string, InternalPatientRecord> {
         date: '2026-03-18',
         author: 'Dr. M. Alvarez, MD (Internal Medicine)',
         title: 'Pre-Visit Lab & Medication Reconciliation Note',
-        text: 'Patient uploaded recent CMP/HbA1c/UACR prior to follow-up. Mentioned taking OTC ibuprofen 600mg three times daily for worsening knee stiffness since December. eGFR has dropped 27 points since 2023 (68 to 41) with new hyperkalemia (5.3) and mild low CO2 (21). Needs urgent medication safety reconciliation and cardiorenal optimization.',
+        text: 'Patient uploaded recent CMP/HbA1c/UACR prior to follow-up. Mentioned taking OTC ibuprofen 600mg three times daily for worsening knee stiffness since December. eGFR has dropped 30.1 points since 2023 (69.9 to 39.8) with new hyperkalemia (5.3) and mild low CO2 (21). Needs urgent medication safety reconciliation and cardiorenal optimization.',
       },
     ],
     suggestedPrompts: {
@@ -342,7 +346,7 @@ function buildSeedPatients(): Map<string, InternalPatientRecord> {
       ],
       clinician: [
         'Perform a full nephro-metabolic risk assessment: verify CKD-EPI 2021 eGFR, anion gap, and drug-lab interactions.',
-        'Evaluate Triple-Whammy AKI physiology, Metformin renal dose ceiling at eGFR 41, and SGLT2i initiation criteria.',
+        'Evaluate Triple-Whammy AKI physiology, Metformin renal dose ceiling at eGFR 39.8, and SGLT2i initiation criteria.',
         'Draft a structured SOAP assessment and 7-day lab recheck protocol for Elena Vance.',
       ],
     },
@@ -368,8 +372,10 @@ function buildSeedPatients(): Map<string, InternalPatientRecord> {
     ...makeSeries('marcus', 'sodium', ['2025-07-02', '2026-03-18'], [139, 136]),
     ...makeSeries('marcus', 'chloride', ['2025-07-02', '2026-03-18'], [102, 100]),
     ...makeSeries('marcus', 'albumin', ['2026-03-18'], [3.6]),
-    ...makeSeries('marcus', 'creatinine', ['2025-07-02', '2026-03-18'], [0.92, 1.12]),
-    ...makeSeries('marcus', 'egfr', ['2025-07-02', '2026-03-18'], [91, 74]),
+    // Exact CKD-EPI 2021 for Marcus Chen (DOB 1971-09-20, Male):
+    //   2025-07-02 (age 53, Scr 0.92) -> 99.5 | 2026-03-18 (age 54, Scr 1.12) -> 78.1
+    ...makeSeries('marcus', 'creatinine', ['2025-07-02', '2026-03-18'], [0.92, 1.12], { referenceLow: 0.7, referenceHigh: 1.3 }),
+    ...makeSeries('marcus', 'egfr', ['2025-07-02', '2026-03-18'], [99.5, 78.1]),
   ];
 
   map.set('marcus-chen', {
@@ -444,8 +450,8 @@ function buildSeedPatients(): Map<string, InternalPatientRecord> {
       {
         organ: 'vascular',
         severity: 'watch',
-        summary: 'Prerenal azotemia (BUN 24) and mild high-anion-gap shift (AG 16, Corrected AG 17, HCO₃ 20) suggesting systemic inflammatory stress/early lactate.',
-        linkedLabCodes: ['bun', 'bicarbonate', 'sodium', 'chloride'],
+        summary: 'Prerenal azotemia (BUN 24) and mild high-anion-gap shift (AG 16.0, Corrected AG 17.0 with Albumin 3.6 g/dL, HCO₃ 20) suggesting systemic inflammatory stress/early lactate.',
+        linkedLabCodes: ['bun', 'bicarbonate', 'sodium', 'chloride', 'albumin'],
         linkedConditionIds: [],
       },
       {
@@ -517,7 +523,7 @@ function buildSeedPatients(): Map<string, InternalPatientRecord> {
         date: '2026-03-18',
         author: 'Dr. S. Patel, MD (Emergency / Acute Care)',
         title: 'Acute Respiratory Triage Assessment',
-        text: 'Alert and oriented x4 (no confusion). Fine inspiratory crackles and dullness to percussion at right lung base. SpO2 93% on room air, RR 24, BP 108/68, HR 104, Temp 38.6°C. PA CXR shows right lower lobe hazy consolidation with air bronchograms and mild right costophrenic angle blunting. Lab panel shows WBC 14.8, CRP 118, Procalcitonin 1.4, BUN 24, Na 136, Cl 100, CO2 20.',
+        text: 'Alert and oriented x4 (no confusion). Fine inspiratory crackles and dullness to percussion at right lung base. SpO2 93% on room air, RR 24, BP 108/68, HR 104, Temp 38.6°C. PA CXR shows right lower lobe hazy consolidation with air bronchograms and mild right costophrenic angle blunting. Lab panel shows WBC 14.8, CRP 118, Procalcitonin 1.4, BUN 24, Na 136, Cl 100, CO2 20, Albumin 3.6 (AG 16.0; Albumin-Corrected AG 17.0).',
       },
     ],
     suggestedPrompts: {
@@ -550,8 +556,9 @@ function buildSeedPatients(): Map<string, InternalPatientRecord> {
     ...makeSeries('priya', 'albumin', ['2026-03-16'], [4.2]),
     ...makeSeries('priya', 'glucose', ['2026-03-16'], [96]),
     ...makeSeries('priya', 'fasting_insulin', ['2026-03-16'], [10.5]),
+    // Exact CKD-EPI 2021 for Priya Nair (DOB 1981-07-12, Female, age 44 on 2026-03-16, Scr 0.76) -> 99.0
     ...makeSeries('priya', 'creatinine', ['2026-03-16'], [0.76]),
-    ...makeSeries('priya', 'egfr', ['2026-03-16'], [97]),
+    ...makeSeries('priya', 'egfr', ['2026-03-16'], [99.0]),
   ];
 
   map.set('priya-nair', {
@@ -908,27 +915,74 @@ export function addPatientObservation(
   return { observation: obs, bundle: hydrateBundle(rec) };
 }
 
+const MAX_UPLOAD_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB decoded image (~13.3 MB base64, safely inside 15 MB JSON cap)
+
+function detectImageMagicFormat(buf: Buffer): 'png' | 'jpg' | 'webp' | null {
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'png';
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'jpg';
+  }
+  if (
+    buf.length >= 12 &&
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
+  ) {
+    return 'webp';
+  }
+  return null;
+}
+
 function saveBase64ImageLocally(
   dataUrl: string,
   title: string,
   modality: CaseImageMetadata['modality'],
   pixelSpacingMm?: number,
 ): CaseImageMetadata {
-  const match = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl.trim());
+  const match = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl.trim());
   if (!match) {
-    throw new Error('imageDataUrl must be a valid base64 data URL (image/png, image/jpeg, or image/webp).');
+    throw new Error('Invalid imageDataUrl: must be a valid base64 data URL (image/png, image/jpeg, or image/webp).');
   }
-  const mime = match[1];
-  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+  const mime = match[1].toLowerCase();
+  const declaredExt: 'png' | 'jpg' | 'webp' =
+    mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
   const buf = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
-  if (buf.length === 0 || buf.length > 20 * 1024 * 1024) {
-    throw new Error('Uploaded image must be between 1 byte and 20 MB.');
+  if (buf.length === 0 || buf.length > MAX_UPLOAD_IMAGE_BYTES) {
+    throw new Error('Invalid upload: decoded image must be between 1 byte and 10 MB.');
+  }
+
+  const detectedExt = detectImageMagicFormat(buf);
+  if (!detectedExt) {
+    throw new Error('Invalid image content: binary header magic bytes are not a valid PNG, JPEG, or WebP image.');
+  }
+  if (detectedExt !== declaredExt) {
+    throw new Error(`Invalid image MIME mismatch: declared ${mime} does not match detected ${detectedExt.toUpperCase()} magic bytes.`);
   }
 
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
   const hash = crypto.randomBytes(6).toString('hex');
-  const filename = `upload-${Date.now()}-${hash}.${ext}`;
-  const fullPath = path.join(UPLOADS_DIR, filename);
+  const filename = `upload-${Date.now()}-${hash}.${detectedExt}`;
+  const fullPath = path.resolve(UPLOADS_DIR, filename);
+  if (!fullPath.startsWith(path.resolve(UPLOADS_DIR) + path.sep)) {
+    throw new Error('Invalid upload target path.');
+  }
   fs.writeFileSync(fullPath, buf);
 
   return {
@@ -1066,15 +1120,25 @@ export function uploadLocalCase(req: UploadCaseRequest): UploadCaseResponse {
   };
 }
 
+export const SAFE_UPLOAD_FILENAME_RE = /^[a-zA-Z0-9._-]+$/;
+
 export function resolveUploadedFilePath(filename: string): string | null {
-  // Strictly prevent path traversal
-  const clean = path.basename(filename);
-  if (!/^upload-\d+-[a-f0-9]+\.(png|jpg|webp)$/i.test(clean)) {
+  // Strictly reject any path separators, traversal sequences, null bytes, or non-allowlisted chars
+  if (
+    !filename ||
+    filename.includes('..') ||
+    filename.includes('/') ||
+    filename.includes('\\') ||
+    filename.includes('\0') ||
+    !SAFE_UPLOAD_FILENAME_RE.test(filename) ||
+    !/^upload-\d+-[a-f0-9]+\.(png|jpg|webp)$/i.test(filename)
+  ) {
     return null;
   }
-  const resolved = path.resolve(UPLOADS_DIR, clean);
-  if (!resolved.startsWith(UPLOADS_DIR)) {
+  const baseDir = path.resolve(UPLOADS_DIR);
+  const resolved = path.resolve(baseDir, filename);
+  if (!resolved.startsWith(baseDir + path.sep)) {
     return null;
   }
-  return fs.existsSync(resolved) ? resolved : null;
+  return fs.existsSync(resolved) && fs.statSync(resolved).isFile() ? resolved : null;
 }

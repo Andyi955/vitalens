@@ -173,7 +173,7 @@ export const QUICK_LAB_PRESETS: Array<{
   referenceHigh?: number;
   placeholder: string;
 }> = [
-  { code: 'egfr', display: 'eGFR (CKD-EPI)', unit: 'mL/min/1.73m²', organ: 'kidneys', referenceLow: 60, placeholder: '41' },
+  { code: 'egfr', display: 'eGFR (CKD-EPI)', unit: 'mL/min/1.73m²', organ: 'kidneys', referenceLow: 60, placeholder: '39.8' },
   { code: 'creatinine', display: 'Serum Creatinine', unit: 'mg/dL', organ: 'kidneys', referenceLow: 0.55, referenceHigh: 1.02, placeholder: '1.48' },
   { code: 'potassium', display: 'Serum Potassium (K⁺)', unit: 'mEq/L', organ: 'kidneys', referenceLow: 3.5, referenceHigh: 5.1, placeholder: '5.3' },
   { code: 'hba1c', display: 'Hemoglobin A1c', unit: '%', organ: 'vascular', referenceLow: 4.0, referenceHigh: 5.6, placeholder: '8.4' },
