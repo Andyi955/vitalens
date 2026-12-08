@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data/user-uploads/
+*.log
+.DS_Store
+.env
+.env.local
+coverage/

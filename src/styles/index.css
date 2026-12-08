@@ -1,0 +1,153 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --vl-bg: #080c14;
+    --vl-panel: #0e1522;
+    --vl-panel-elevated: #131d2e;
+    --vl-border: #1b263b;
+    --vl-border-strong: #273754;
+    --vl-teal: #14b8a6;
+    --vl-teal-bright: #2dd4bf;
+    --vl-normal: #10b981;
+    --vl-watch: #f59e0b;
+    --vl-alert: #f43f5e;
+    color-scheme: dark;
+  }
+
+  * {
+    box-sizing: border-box;
+    border-color: var(--vl-border);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--vl-bg);
+    color: #f1f5f9;
+    font-family: 'Segoe UI Variable', 'Segoe UI', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    overflow-x: hidden;
+  }
+}
+
+.font-mono-tabular {
+  font-family: 'Cascadia Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Precision thin medical scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #080c14;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1e2d45;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #2f4568;
+}
+
+/* Subtle pulsing alert ring */
+@keyframes vlPulseRing {
+  0%,
+  100% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.18);
+  }
+}
+
+.vl-pulse-dot {
+  animation: vlPulseRing 2s ease-in-out infinite;
+}
+
+/* Clean custom range sliders for medical windowing */
+input[type='range'].vl-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: #1b263b;
+  height: 4px;
+  border-radius: 9999px;
+  outline: none;
+}
+
+input[type='range'].vl-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  background: #14b8a6;
+  border: 2px solid #080c14;
+  cursor: pointer;
+  box-shadow: 0 0 0 1px rgba(20, 184, 166, 0.5);
+  transition: transform 120ms ease;
+}
+
+input[type='range'].vl-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.18);
+  background: #2dd4bf;
+}
+
+/* Print stylesheet for 1-page Doctor-Visit Prep Brief */
+@media print {
+  @page {
+    size: letter portrait;
+    margin: 0.45in;
+  }
+
+  html,
+  body,
+  #root {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .vl-no-print {
+    display: none !important;
+  }
+
+  .vl-print-sheet {
+    position: static !important;
+    inset: auto !important;
+    max-width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+
+  .vl-print-sheet * {
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+    background-color: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .vl-print-badge {
+    border: 1px solid #475569 !important;
+    padding: 1px 6px !important;
+  }
+}
